@@ -111,6 +111,19 @@ class ResultMemoryCLI(unittest.TestCase):
                 self.assert_miss(self.key)
                 tracked.write_bytes(original)
 
+    def test_file_filter_respects_platform_separators(self):
+        nested = self.repo / "src" / "input.c"
+        nested.parent.mkdir()
+        nested.write_bytes(b"original")
+        self.remember("--file", "src/input.c")
+        filters = ("--file", "loader.c", "--file", r"src\input.c")
+        if os.name == "nt":
+            self.assert_hit(*filters)
+        else:
+            self.assert_miss(self.key, *filters)
+        nested.write_bytes(b"modified")
+        self.assert_miss(self.key, *filters)
+
     def test_requested_dependency_set_must_match_recorded_dependencies(self):
         linker = self.skills / "dynamic-linking" / "SKILL.md"
         linker.parent.mkdir()

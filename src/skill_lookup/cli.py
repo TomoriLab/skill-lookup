@@ -53,6 +53,14 @@ def signature(stat):
     )
 
 
+def path_signature(path):
+    if os.name == "nt":
+        # Windows path and handle queries can report different ctime values.
+        with path.open("rb") as source:
+            return signature(os.fstat(source.fileno()))
+    return signature(path.stat())
+
+
 def lookup(path, database):
     with path.open("rb") as source:
         key = signature(os.fstat(source.fileno()))
@@ -104,7 +112,7 @@ def headings(lines):
 
 
 def section(body, heading):
-    lines = body.splitlines(keepends=True)
+    lines = body.removeprefix("\ufeff").splitlines(keepends=True)
     matches = headings(lines)
     for start, depth, title in matches:
         if title == heading:
@@ -134,18 +142,21 @@ def search_files(names, query, root, database):
         files = sorted(path.rglob("*.md")) if path.is_dir() else [path]
         for file in files:
             if file.suffix.lower() == ".md":
-                sources[str(file.resolve())] = signature(file.stat())
+                sources[str(file.resolve())] = path_signature(file)
     if not sources:
         return
     params = ",".join("?" for _ in sources)
 
     def indexed(connection):
-        return dict(
-            connection.execute(
+        # Older entries can classify a BOM-prefixed first heading as a preamble.
+        return {
+            path: key.removeprefix("bom1:")
+            for path, key in connection.execute(
                 f"SELECT path, signature FROM search_sources WHERE path IN ({params})",
                 tuple(sources),
             )
-        )
+            if key.startswith("bom1:")
+        }
 
     def update(connection):
         connection.execute("BEGIN IMMEDIATE")
@@ -159,7 +170,7 @@ def search_files(names, query, root, database):
         for path, key in sources.items():
             if existing.get(path) == key:
                 continue
-            with open(path, encoding="utf-8") as source:
+            with open(path, encoding="utf-8-sig") as source:
                 body = source.read()
                 if signature(os.fstat(source.fileno())) != key:
                     raise OSError("Source changed during indexing. Retry.")
@@ -169,7 +180,7 @@ def search_files(names, query, root, database):
                 ((path, title, content) for title, content in passages(body)),
             )
             connection.execute(
-                "INSERT OR REPLACE INTO search_sources VALUES (?,?)", (path, key)
+                "INSERT OR REPLACE INTO search_sources VALUES (?,?)", (path, "bom1:" + key)
             )
         connection.commit()
 
@@ -259,7 +270,7 @@ def file_digest(path):
         initial = os.fstat(stream.fileno())
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
-    if signature(initial) != signature(path.stat()):
+    if signature(initial) != path_signature(path):
         raise OSError(f"File changed during lookup: {path}")
     return [initial.st_mode & 0o111, digest.hexdigest()]
 
@@ -345,6 +356,10 @@ def search_memories(connection, query, repo):
     )
 
 
+def file_filter(names):
+    return {name.replace(os.sep, "/") for name in names}
+
+
 def recall(connection, args, repo, root):
     if not has_table(connection, "memories"):
         return 1
@@ -357,7 +372,7 @@ def recall(connection, args, repo, root):
     for row in rows:
         files, skills = json.loads(row["files"]), json.loads(row["skills"])
         if (sorted(set(args.context)) != json.loads(row["context"])
-                or (args.file and sorted(set(args.file)) != files)
+                or (args.file and file_filter(args.file) != file_filter(files))
                 or (args.skill and sorted(set(args.skill)) != skills)):
             continue
         try:
@@ -452,7 +467,11 @@ def main(argv=None):
             body, status = lookup(path, database)
             if args.status:
                 print(status, name, file=sys.stderr)
-            print(section(body, args.section) if args.section else body, end="")
+            output = section(body, args.section) if args.section else body
+            if os.name == "nt":
+                # Windows text output translates LF to CRLF, including in cached text.
+                output = output.replace("\r\n", "\n")
+            print(output, end="")
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"{error}\n")
     finally:
