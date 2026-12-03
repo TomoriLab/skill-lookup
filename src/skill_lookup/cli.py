@@ -53,6 +53,14 @@ def signature(stat):
     )
 
 
+def path_signature(path):
+    if os.name == "nt":
+        # Windows path and handle queries can report different ctime values.
+        with path.open("rb") as source:
+            return signature(os.fstat(source.fileno()))
+    return signature(path.stat())
+
+
 def lookup(path, database):
     with path.open("rb") as source:
         key = signature(os.fstat(source.fileno()))
@@ -134,7 +142,7 @@ def search_files(names, query, root, database):
         files = sorted(path.rglob("*.md")) if path.is_dir() else [path]
         for file in files:
             if file.suffix.lower() == ".md":
-                sources[str(file.resolve())] = signature(file.stat())
+                sources[str(file.resolve())] = path_signature(file)
     if not sources:
         return
     params = ",".join("?" for _ in sources)
@@ -259,7 +267,7 @@ def file_digest(path):
         initial = os.fstat(stream.fileno())
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             digest.update(block)
-    if signature(initial) != signature(path.stat()):
+    if signature(initial) != path_signature(path):
         raise OSError(f"File changed during lookup: {path}")
     return [initial.st_mode & 0o111, digest.hexdigest()]
 
@@ -452,7 +460,11 @@ def main(argv=None):
             body, status = lookup(path, database)
             if args.status:
                 print(status, name, file=sys.stderr)
-            print(section(body, args.section) if args.section else body, end="")
+            output = section(body, args.section) if args.section else body
+            if os.name == "nt":
+                # Windows text output translates LF to CRLF, including in cached text.
+                output = output.replace("\r\n", "\n")
+            print(output, end="")
     except (OSError, ValueError, sqlite3.Error) as error:
         parser.exit(1, f"{error}\n")
     finally:

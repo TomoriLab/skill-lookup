@@ -10,6 +10,15 @@ uv tool install git+ssh://git@github.com/TomoriLab/skill-lookup.git
 
 이미 복제한 저장소에서는 `uv tool install .`로 설치할 수 있다.
 
+Windows PowerShell에서는 Git과 uv가 설치된 상태에서 다음 명령을 실행한다.
+
+```powershell
+uv tool install git+https://github.com/TomoriLab/skill-lookup.git
+uv tool update-shell
+```
+
+새 PowerShell 창에서 `skill-lookup --help`로 설치를 확인한다. Markdown 경로에 공백이 있으면 `skill-lookup --search SQLite "C:\My Skills\guide.md"`처럼 따옴표로 감싼다.
+
 ## 스킬 읽기
 
 스킬 이름과 Markdown 경로를 함께 넘기면 지정한 순서대로 읽고 같은 파일은 한 번만 출력한다. 스킬은 `~/.codex/skills`에서 먼저 찾고 `~/.agents/skills`에서 다시 찾는다. `CODEX_HOME`을 지정한 환경에서는 첫 경로가 `$CODEX_HOME/skills`다.
