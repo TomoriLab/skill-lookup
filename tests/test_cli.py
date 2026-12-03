@@ -85,6 +85,25 @@ class LookupCLI(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("base-writing.md", result.stderr)
 
+    def test_bom_on_first_heading_in_cached_document(self):
+        self.document(self.skills / "notes/SKILL.md", "\ufeff# First\nneedle\n")
+        self.lookup("notes")
+        result = self.lookup("--section", "First", "notes")
+        self.assertEqual(result.stdout, "# First\nneedle\n")
+
+    def test_bom_on_first_heading_in_existing_search_index(self):
+        self.require_trigram()
+        path = self.document(self.skills / "notes/SKILL.md", "\ufeff# First\nneedle\n")
+        self.lookup("--search", "needle", "notes")
+        database = self.cache / "codex-skill-lookup/v1.sqlite3"
+        with closing(sqlite3.connect(database)) as db:
+            # Restore the unversioned signature and passage created by the old parser.
+            db.execute("UPDATE search_sources SET signature=replace(signature,'bom1:', '')")
+            db.execute("UPDATE passages SET heading='(preamble)'")
+            db.commit()
+        result = self.lookup("--search", "needle", "notes")
+        self.assertEqual(result.stdout, f"{path.resolve()} | First\nneedle\n")
+
     def test_known_section_needs_no_search_index(self):
         section = "## Compile\ncompiler options\n### Flags\n-g\n"
         self.document(
@@ -94,13 +113,15 @@ class LookupCLI(unittest.TestCase):
         self.assertEqual(result.stdout, section)
         self.assertNotIn("passages", self.tables())
 
-    def test_searches_reference_and_refreshes_changed_passage(self):
+    def require_trigram(self):
         with closing(sqlite3.connect(":memory:")) as db:
             try:
                 db.execute("CREATE VIRTUAL TABLE probe USING fts5(body, tokenize='trigram')")
             except sqlite3.OperationalError as error:
                 self.skipTest(f"SQLite FTS5 trigram tokenizer unavailable: {error}")
 
+    def test_searches_reference_and_refreshes_changed_passage(self):
+        self.require_trigram()
         self.document(self.skills / "clang/SKILL.md", "# Overview\nSee references.\n")
         reference = self.document(
             self.skills / "clang/references/flags.md", "## Flags\nUse firstmarker here.\n"

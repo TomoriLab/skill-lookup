@@ -112,7 +112,7 @@ def headings(lines):
 
 
 def section(body, heading):
-    lines = body.splitlines(keepends=True)
+    lines = body.removeprefix("\ufeff").splitlines(keepends=True)
     matches = headings(lines)
     for start, depth, title in matches:
         if title == heading:
@@ -148,12 +148,15 @@ def search_files(names, query, root, database):
     params = ",".join("?" for _ in sources)
 
     def indexed(connection):
-        return dict(
-            connection.execute(
+        # Older entries can classify a BOM-prefixed first heading as a preamble.
+        return {
+            path: key.removeprefix("bom1:")
+            for path, key in connection.execute(
                 f"SELECT path, signature FROM search_sources WHERE path IN ({params})",
                 tuple(sources),
             )
-        )
+            if key.startswith("bom1:")
+        }
 
     def update(connection):
         connection.execute("BEGIN IMMEDIATE")
@@ -167,7 +170,7 @@ def search_files(names, query, root, database):
         for path, key in sources.items():
             if existing.get(path) == key:
                 continue
-            with open(path, encoding="utf-8") as source:
+            with open(path, encoding="utf-8-sig") as source:
                 body = source.read()
                 if signature(os.fstat(source.fileno())) != key:
                     raise OSError("Source changed during indexing. Retry.")
@@ -177,7 +180,7 @@ def search_files(names, query, root, database):
                 ((path, title, content) for title, content in passages(body)),
             )
             connection.execute(
-                "INSERT OR REPLACE INTO search_sources VALUES (?,?)", (path, key)
+                "INSERT OR REPLACE INTO search_sources VALUES (?,?)", (path, "bom1:" + key)
             )
         connection.commit()
 
@@ -353,6 +356,10 @@ def search_memories(connection, query, repo):
     )
 
 
+def file_filter(names):
+    return {name.replace(os.sep, "/") for name in names}
+
+
 def recall(connection, args, repo, root):
     if not has_table(connection, "memories"):
         return 1
@@ -365,7 +372,7 @@ def recall(connection, args, repo, root):
     for row in rows:
         files, skills = json.loads(row["files"]), json.loads(row["skills"])
         if (sorted(set(args.context)) != json.loads(row["context"])
-                or (args.file and sorted(set(args.file)) != files)
+                or (args.file and file_filter(args.file) != file_filter(files))
                 or (args.skill and sorted(set(args.skill)) != skills)):
             continue
         try:
