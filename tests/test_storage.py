@@ -1,0 +1,143 @@
+import sqlite3
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+from skill_lookup.application import Signature, Source
+from skill_lookup.application.discovery import CachedSkill
+from skill_lookup.domain.documents import Markdown
+from skill_lookup.domain.skills import Skill
+from skill_lookup.infrastructure.cache import SQLiteCache
+from skill_lookup.infrastructure.files import SkillFiles
+from skill_lookup.infrastructure.index import SQLitePassageIndex
+
+
+class StorageTests(TestCase):
+    def setUp(self) -> None:
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.database = self.root / "v1.sqlite3"
+        self.files = SkillFiles(self.root, home=self.root)
+
+    def test_existing_v1_cache_accepts_only_the_recorded_version(self) -> None:
+        path = self.root / "example/SKILL.md"
+        legacy = Source(path, Signature("1:2:3:4:5"))
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("CREATE TABLE documents(path TEXT PRIMARY KEY, signature TEXT, body TEXT)")
+            db.execute(
+                "INSERT INTO documents VALUES (?,?,?)", (str(path), legacy.signature, "body")
+            )
+            db.execute(
+                "CREATE TABLE skill_metadata(path TEXT PRIMARY KEY, signature TEXT, name TEXT, description TEXT)"
+            )
+            db.execute(
+                "INSERT INTO skill_metadata VALUES (?,?,?,?)",
+                (str(path), legacy.signature, "name", "about"),
+            )
+        cache = SQLiteCache(self.database)
+        self.assertEqual(cache.get_document(legacy), Markdown("body"))
+        self.assertEqual(
+            cache.load_metadata([str(path)]),
+            {str(path): CachedSkill(legacy.signature, Skill(str(path), "name", "about"))},
+        )
+        self.assertIsNone(cache.get_document(Source(path, Signature("different"))))
+
+    def test_metadata_and_indexing_reject_a_changed_version(self) -> None:
+        path = self.root / "tool/SKILL.md"
+        path.parent.mkdir()
+        path.write_text("---\nname: old\n---\n", encoding="utf-8")
+        versions = self.files.scan([self.root])
+        source = Source(path, versions[str(path)])
+        path.write_text("---\nname: changed\n---\n", encoding="utf-8")
+        with self.assertRaisesRegex(OSError, "Source changed"):
+            self.files.metadata(source)
+        with self.assertRaisesRegex(OSError, "Source changed"):
+            self.files.read_version(source)
+
+    def test_cache_scopes_large_batches_to_live_paths(self) -> None:
+        cache = SQLiteCache(self.database)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute(
+                "CREATE TABLE skill_metadata(path TEXT PRIMARY KEY, signature TEXT, name TEXT, description TEXT)"
+            )
+            db.executemany(
+                "INSERT INTO skill_metadata VALUES (?,?,?,?)",
+                ((str(i), "v1", "name", "help") for i in range(2000)),
+            )
+        requested = [str(i) for i in range(1010)]
+        self.assertEqual(set(cache.load_metadata(requested)), set(requested))
+        self.assertEqual(cache.load_metadata([]), {})
+
+    def test_index_loads_only_changed_sources_and_respects_the_search_scope(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as db:
+            try:
+                db.execute("CREATE VIRTUAL TABLE probe USING fts5(body, tokenize='trigram')")
+            except sqlite3.OperationalError as error:
+                self.skipTest(str(error))
+        first = Source(self.root / "one.md", Signature("one"))
+        second = Source(self.root / "two.md", Signature("two"))
+        updated = Source(first.path, Signature("three"))
+        reads: list[Source] = []
+
+        def load(source: Source) -> Markdown:
+            reads.append(source)
+            return Markdown(f"# Source\nmarker {source.signature}\n")
+
+        index = SQLitePassageIndex(self.database)
+        self.assertEqual(len(index.search([first, second], ("marker",), load)), 2)
+        hits = index.search([updated, second], ("marker",), load)
+        self.assertEqual({hit.body for hit in hits}, {"marker two", "marker three"})
+        self.assertEqual(index.search([second], ("three",), load), [])
+        self.assertEqual(reads, [first, second, updated])
+
+    def test_index_propagates_source_errors_without_retrying(self) -> None:
+        index = SQLitePassageIndex(self.database)
+        source = Source(self.root / "a.md", Signature("v1"))
+        count = 0
+
+        def unavailable(item: Source) -> Markdown:
+            nonlocal count
+            count += 1
+            raise OSError("Source changed during indexing. Retry.")
+
+        with self.assertRaisesRegex(OSError, "Source changed"):
+            index.search([source], ("test",), unavailable)
+        self.assertEqual(count, 1)
+
+    def test_index_reads_before_the_write_transaction(self) -> None:
+        index = SQLitePassageIndex(self.database)
+        source = Source(self.root / "a.md", Signature("v1"))
+
+        def load(item: Source) -> Markdown:
+            with closing(sqlite3.connect(self.database, timeout=0.0)) as writer, writer:
+                try:
+                    writer.execute("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as error:
+                    self.fail(f"Write lock held during source read: {error}")
+            return Markdown("test")
+
+        self.assertEqual(index.search([source], ("test",), load)[0].body, "test")
+
+    def test_index_handles_large_scopes_with_a_low_variable_limit(self) -> None:
+        from unittest.mock import patch
+
+        index = SQLitePassageIndex(self.database)
+        sources = [Source(self.root / f"item-{i:04}.md", Signature("current")) for i in range(1010)]
+        connect = sqlite3.connect
+
+        def limited(
+            database: str, *, uri: bool = False, timeout: float = 5.0
+        ) -> sqlite3.Connection:
+            db = connect(database, uri=uri, timeout=timeout)
+            db.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+            return db
+
+        def load(item: Source) -> Markdown:
+            return Markdown("# Title\nmarker")
+
+        with patch("sqlite3.connect", limited):
+            for selected in (sources, sources[4:]):
+                hits = index.search(selected, ("marker",), load)
+                self.assertEqual([hit.path for hit in hits], [item.path for item in selected[:3]])

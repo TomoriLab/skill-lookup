@@ -1,0 +1,147 @@
+# skill-lookup
+
+[English](README.md) · [PyPI](https://pypi.org/project/skill-lookup/)
+
+설치한 Codex 스킬을 이름과 설명으로 찾고 필요한 문서만 골라 읽는 CLI다. 코드에서 찾은 파일과 호출 위치도 로컬 SQLite에 저장해 다음 대화에서 다시 꺼낼 수 있다.
+
+## 설치
+
+0.2.1부터 Python 3.15 이상이 필요하다. 일반 CPython과 [프리스레딩 빌드](https://docs.python.org/3.15/howto/free-threading-python.html)를 모두 지원한다. [uv](https://docs.astral.sh/uv/)로 [PyPI 패키지](https://pypi.org/project/skill-lookup/)를 설치한다.
+
+```sh
+uv tool install --python 3.15 skill-lookup
+skill-lookup --help
+```
+
+가상환경에서 pip를 쓴다면 `python -m pip install skill-lookup`으로 설치한다.
+
+**0.2.1**에서 `--find`, `--compact`, `--limit`, `--version`과 비동기 API를 추가했다. `ko-writing`은 설치된 `humanize-korean`도 함께 읽는다. PyPI에 0.2.0만 올라와 있다면 Git으로 `main` 브랜치를 설치한다.
+
+```sh
+uv tool install --python 3.15 --force git+https://github.com/TomoriLab/skill-lookup.git@main
+skill-lookup --version
+```
+
+이미 복제한 저장소에서는 `uv tool install .`로 설치한다. SSH를 쓸 때는 `uv tool install git+ssh://git@github.com/TomoriLab/skill-lookup.git`을 실행한다.
+
+PowerShell에서 명령을 찾지 못하면 `uv tool update-shell`을 실행하고 새 창을 연다. Markdown 경로에 공백이 있으면 `skill-lookup --search SQLite "C:\My Skills\guide.md"`처럼 따옴표로 감싼다.
+
+## 스킬 찾기
+
+```sh
+skill-lookup --find "linux kernel"
+skill-lookup --compact --find "linker" --limit 3
+skill-lookup --compact --find "clang" --find "dynamic linking" --limit 2
+skill-lookup --find "build" .agents/skills
+```
+
+`--find`는 `$CODEX_HOME/skills`(기본값 `~/.codex/skills`)와 `~/.agents/skills`의 하위 디렉터리를 검색한다. 디렉터리를 지정하면 해당 경로만 검색한다.
+
+이름과 설명에서 검색어가 모두 들어간 스킬을 찾는다. 이름이 정확히 일치하는 스킬부터 기본 5개까지 보여 준다. 각 줄에는 이름, `SKILL.md` 절대 경로, 설명 일부가 탭으로 구분되어 나온다. 본문은 검색하지 않는다. `--status`를 붙이면 확인한 스킬 수와 캐시 적중 건수를 볼 수 있다.
+
+`--compact`를 붙이면 다음 명령에 바로 쓸 수 있는 경로와 검색어 주변의 짧은 설명만 출력한다. 같은 이름의 스킬이 여럿이면 파일을 구분할 수 있는 경로를 쓴다.
+
+`--find`를 여러 번 지정하면 스킬 목록을 한 번만 훑고 각 검색어에 `--limit`을 적용한다. 검색어를 입력한 순서대로 결과를 보여 주며 같은 파일은 한 번만 출력한다.
+
+## 스킬 읽기
+
+스킬 이름과 Markdown 경로를 함께 넘기면 지정한 순서대로 읽고 같은 파일은 한 번만 출력한다. 스킬은 `~/.codex/skills`에서 먼저 찾고 `~/.agents/skills`에서 다시 찾는다. `CODEX_HOME`을 지정한 환경에서는 첫 경로가 `$CODEX_HOME/skills`다.
+
+```sh
+skill-lookup ko-writing clang dynamic-linking
+skill-lookup clang clang/references/flags.md
+```
+
+`ko-writing`은 설치된 `effective-writing`과 그 기본 글쓰기 가이드, `ai-slop-thresher`를 묶어 읽는 별칭이다. [im-not-ai](https://github.com/epoko77-ai/im-not-ai)의 Codex 스킬 `humanize-korean`이 있으면 함께 읽는다. 이 파일을 추가하거나 수정하거나 삭제하면 `ko-writing`을 입력으로 등록한 결과는 더 이상 조회되지 않는다.
+
+스킬 파일이 바뀌면 다음 조회에서 캐시가 갱신된다. `skill-lookup --status clang`으로 캐시 사용 여부를 확인할 수 있다.
+
+절 제목을 알면 `--section`으로 그 절과 하위 절을 읽는다. 제목을 모르면 `--search`로 해당 스킬 안에서 검색한다. FTS5 검색은 일치하는 문서 경로와 제목, 발췌문을 최대 세 개 보여준다.
+
+```sh
+skill-lookup --section 'Workflow' clang
+skill-lookup --search 'RUNPATH' dynamic-linking
+skill-lookup --compact --search 'RUNPATH' dynamic-linking
+```
+
+## 코드 위치 저장하기
+
+다음은 Swift Wayland 저장소에서 `ImportedProtocolProbe`를 어디서 실행하는지 확인하고 그 위치를 기억해 두는 예다. 저장과 조회는 같은 저장소 루트에서 실행한다.
+
+```sh
+rg -n 'check_output.*ImportedProtocolProbe' Scripts/verify-imported-protocols.py
+skill-lookup remember probe-launch \
+  --file Scripts/verify-imported-protocols.py --skill dynamic-linking \
+  --result 'verify-imported-protocols.py에서 debug와 release 실행 파일을 각각 호출한다.' \
+  --evidence 'check_output에 ImportedProtocolProbe 경로를 넘기는 두 곳'
+```
+
+다음 대화에서는 키로 결과와 근거를 다시 꺼낸다. 키가 기억나지 않으면 검색어로 후보 키를 찾을 수 있다.
+
+```sh
+skill-lookup recall probe-launch
+skill-lookup recall --search 'ImportedProtocolProbe'
+```
+
+키로 조회하면 결과와 근거가 함께 나온다. 검색하면 현재 입력과 일치하는 키를 최대 3개 보여 준다. 여러 파일이나 스킬을 참조했다면 `--file`과 `--skill`을 반복해 등록한다. 도구 버전 같은 조건을 `--context`로 저장했다면 조회할 때도 같은 값을 지정한다. 등록한 입력이 바뀌거나 사라지면 `recall`은 아무것도 출력하지 않고 종료 코드 1을 반환한다. 등록하지 않은 입력의 변경은 감지하지 못한다.
+
+## Codex에서 필요할 때만 스킬 찾기
+
+스킬이 많아 `Exceeded skills context budget` 경고가 뜨면 `skill-lookup --version`으로 0.2.1 이상인지 확인한다. 위 검색 예시를 실행한 뒤 `~/.codex/AGENTS.md`에 다음 지침을 추가한다.
+
+```markdown
+스킬 이름을 모르면 `skill-lookup --compact --find "검색어"`로 후보를 찾는다. 첫 열의 경로로 필요한 문서만 읽는다.
+한국어 작업에 필요한 글쓰기 스킬과 기술 스킬은 `skill-lookup ko-writing clang dynamic-linking`처럼 한 번에 읽는다.
+내용이 더 필요하면 제목을 아는 절은 `--section`으로 읽고, 제목을 모를 때만 `--compact --search`로 찾는다.
+`recall`은 파일과 호출 위치를 찾는 데만 쓴다. 오류는 원본의 기존 진입점에서 재현하고 수정본에서 같은 테스트를 실행한다. 컴파일 오류는 실제 컴파일러로, 로딩 오류는 실제 바이너리를 실행해 확인한다.
+```
+
+그다음 `~/.codex/config.toml`에서 [스킬 목록 자동 삽입](https://developers.openai.com/codex/config-reference/#configtoml)을 끈다. 기존 `[skills]` 섹션이 있으면 그 안에 설정을 추가한다. `CODEX_HOME`을 지정했다면 두 파일 모두 해당 디렉터리에서 수정한다.
+
+```toml
+[skills]
+include_instructions = false
+```
+
+새 Codex 세션에서는 모델이 처음부터 스킬 목록을 볼 수 없다. 프로젝트나 플러그인 스킬은 `--find`에 해당 디렉터리를 지정해 찾는다.
+
+## 비동기 Python API
+
+CLI는 별도 옵션 없이 모든 작업을 비동기로 처리한다. Python에서 쓸 때는 애플리케이션의 가상환경에 패키지를 설치하고 이벤트 루프마다 클라이언트를 하나씩 만든다. `find_many`는 여러 검색어를 받아 스킬 목록을 한 번만 훑는다. `read`는 중복 파일을 제외하고 기본값으로 최대 4개를 동시에 읽는다. 결과는 입력 순서대로 돌려준다.
+
+```python
+import asyncio
+
+from skill_lookup.api import AsyncSkillLookup
+
+
+async def main() -> None:
+    lookup = AsyncSkillLookup(max_concurrency=4)
+    reports = await lookup.find_many(["clang", "dynamic linking"], limit=1)
+    paths = [skill.location for report in reports for skill in report.skills]
+    if paths:
+        for document in await lookup.read(*paths):
+            print(document.text, end="")
+
+
+asyncio.run(main())
+```
+
+클라이언트는 `find`, `search`, `remember`, `recall`, `search_memories`도 지원한다. 작업 스레드는 각자 SQLite 연결을 열고 닫는다.
+
+## 개발
+
+`cli.py`의 [Typer](https://typer.tiangolo.com/) 명령은 `api.py`의 비동기 클라이언트를 호출한다. `domain/`에는 검색 순위, Markdown 해석, 입력 검증 규칙이 있다. `application/`에는 작업별 처리 순서와 저장소 인터페이스가 있다. `infrastructure/`는 파일과 SQLite로 이 인터페이스를 구현한다. 출력 형식은 `presentation.py`에서 정한다.
+
+바꿀 동작을 테스트로 먼저 작성하고 실패를 확인한다. 규칙은 독립적으로 테스트하고 설치한 CLI에서도 같은 동작을 확인한다. 코드와 형식은 [Ruff](https://docs.astral.sh/ruff/)로 검사하고 타입은 [ty](https://docs.astral.sh/ty/)로 검사한다.
+
+```sh
+uv sync --locked --python 3.15
+uv run --locked python -m unittest discover -s tests
+uv run --isolated --locked --python 3.15t python -m unittest discover -s tests
+uv run --locked ruff check .
+uv run --locked ruff format --check .
+uv run --locked ty check --error-on-warning
+```
+
+[BSD 3-Clause 라이선스](LICENSE)

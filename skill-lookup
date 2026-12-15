@@ -1,1 +1,1 @@
-src/skill_lookup/cli.py
+src/skill_lookup/__main__.py
