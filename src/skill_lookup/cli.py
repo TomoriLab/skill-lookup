@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # BSD 3-Clause License
 #
-# Copyright (c) 2026 Euiseo Cha
+# Copyright (c) 2026 Euiseo Cha <escha@zeroday0619.dev>
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions are met:
