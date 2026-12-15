@@ -1,6 +1,6 @@
 # skill-lookup
 
-설치한 Codex 스킬을 터미널에서 한 번에 읽고 검색하는 도구다. 코드에서 찾은 파일과 호출 위치도 로컬 SQLite에 저장해 다음 대화에서 다시 꺼낼 수 있다.
+설치한 Codex 스킬을 이름과 설명으로 찾고 필요한 문서만 골라 읽는 CLI다. 코드에서 찾은 파일과 호출 위치도 로컬 SQLite에 저장해 다음 대화에서 다시 꺼낼 수 있다.
 
 ## 설치
 
@@ -18,6 +18,20 @@ uv tool update-shell
 ```
 
 새 PowerShell 창에서 `skill-lookup --help`로 설치를 확인한다. Markdown 경로에 공백이 있으면 `skill-lookup --search SQLite "C:\My Skills\guide.md"`처럼 따옴표로 감싼다.
+
+## 스킬 찾기
+
+```sh
+skill-lookup --find "linux kernel"
+skill-lookup --compact --find "linker" --limit 3
+skill-lookup --find "build" .agents/skills
+```
+
+`--find`는 `$CODEX_HOME/skills`(기본값 `~/.codex/skills`)와 `~/.agents/skills`의 하위 디렉터리를 검색한다. 디렉터리를 지정하면 해당 경로만 검색한다.
+
+이름과 설명에서 검색어가 모두 들어간 스킬을 찾는다. 이름이 정확히 일치하는 스킬부터 기본 5개까지 보여 준다. 각 줄에는 이름, `SKILL.md` 절대 경로, 설명 일부가 탭으로 구분되어 나온다. 본문은 검색하지 않는다. `--status`를 붙이면 확인한 스킬 수와 캐시 적중 건수를 볼 수 있다.
+
+`--compact`를 붙이면 다음 명령에 바로 쓸 수 있는 경로와 검색어 주변의 짧은 설명만 출력한다. 같은 이름의 스킬이 여럿이면 파일을 구분할 수 있는 경로를 쓴다.
 
 ## 스킬 읽기
 
@@ -37,6 +51,7 @@ skill-lookup clang clang/references/flags.md
 ```sh
 skill-lookup --section 'Workflow' clang
 skill-lookup --search 'RUNPATH' dynamic-linking
+skill-lookup --compact --search 'RUNPATH' dynamic-linking
 ```
 
 ## 코드 위치 저장하기
@@ -60,14 +75,24 @@ skill-lookup recall --search 'ImportedProtocolProbe'
 
 여러 파일이나 스킬을 참조했다면 `--file`과 `--skill`을 반복해 등록한다. 등록한 입력이 바뀌면 `recall`은 아무것도 출력하지 않고 종료 코드 1을 반환한다.
 
-## 글로벌 AGENTS.md 예시
+## Codex에서 필요할 때만 스킬 찾기
 
-`~/.codex/AGENTS.md`에 다음 지침을 추가한다. `CODEX_HOME`을 지정했다면 `$CODEX_HOME/AGENTS.md`를 사용한다.
+스킬이 많아 `Exceeded skills context budget` 경고가 뜨면 `skill-lookup --version`으로 0.2.1 이상인지 확인한다. 위 검색 예시를 실행한 뒤 `~/.codex/AGENTS.md`에 다음 지침을 추가한다.
 
 ```markdown
+스킬 이름을 모르면 `skill-lookup --compact --find "검색어"`로 후보를 찾는다. 첫 열의 경로로 필요한 문서만 읽는다.
 한국어 작업에 필요한 글쓰기 스킬과 기술 스킬은 `skill-lookup ko-writing clang dynamic-linking`처럼 한 번에 읽는다.
-내용이 더 필요하면 제목을 아는 절은 `--section`으로 읽고, 제목을 모를 때만 `--search`로 찾는다.
+내용이 더 필요하면 제목을 아는 절은 `--section`으로 읽고, 제목을 모를 때만 `--compact --search`로 찾는다.
 `recall`은 파일과 호출 위치를 찾는 데만 쓴다. 오류는 원본의 기존 진입점에서 재현하고 수정본에서 같은 테스트를 실행한다. 컴파일 오류는 실제 컴파일러로, 로딩 오류는 실제 바이너리를 실행해 확인한다.
 ```
+
+그다음 `~/.codex/config.toml`에서 [스킬 목록 자동 삽입](https://developers.openai.com/codex/config-reference/#configtoml)을 끈다. 기존 `[skills]` 섹션이 있으면 그 안에 설정을 추가한다. `CODEX_HOME`을 지정했다면 두 파일 모두 해당 디렉터리에서 수정한다.
+
+```toml
+[skills]
+include_instructions = false
+```
+
+새 Codex 세션에서는 모델이 처음부터 스킬 목록을 볼 수 없다. 프로젝트나 플러그인 스킬은 `--find`에 해당 디렉터리를 지정해 찾는다.
 
 [BSD 3-Clause 라이선스](LICENSE)

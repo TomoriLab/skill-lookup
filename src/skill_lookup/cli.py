@@ -28,7 +28,7 @@
 # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-"""Retrieve installed Markdown skills and references in one call."""
+"""Find installed skills and read selected Markdown documents."""
 
 import argparse
 import hashlib
@@ -37,7 +37,10 @@ import os
 import re
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
+
+__version__ = "0.2.1"
 
 
 def signature(stat):
@@ -66,9 +69,8 @@ def lookup(path, database):
         key = signature(os.fstat(source.fileno()))
         if database.exists():
             try:
-                with sqlite3.connect(
-                    database.as_uri() + "?mode=ro", uri=True
-                ) as connection:
+                uri = database.as_uri() + "?mode=ro"
+                with closing(sqlite3.connect(uri, uri=True)) as connection:
                     row = connection.execute(
                         "SELECT body FROM documents WHERE path=? AND signature=?",
                         (str(path), key),
@@ -82,7 +84,7 @@ def lookup(path, database):
             raise OSError(f"Source changed during lookup: {path}. Retry.")
     try:
         database.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             connection.execute(
                 "CREATE TABLE IF NOT EXISTS documents (path TEXT PRIMARY KEY, signature TEXT NOT NULL, body TEXT NOT NULL)"
             )
@@ -93,6 +95,189 @@ def lookup(path, database):
         return body, "refreshed"
     except (OSError, sqlite3.Error):
         return body, "source"
+
+
+def skill_paths(roots):
+    # Resolve roots and links once instead of walking each file's ancestors.
+    pending = [os.path.realpath(root) for root in reversed(roots)]
+    visited = set()
+    while pending:
+        directory = pending.pop()
+        try:
+            info = os.stat(directory)
+            identity = (info.st_dev, info.st_ino) if info.st_ino else os.path.realpath(directory)
+            if identity in visited:
+                continue
+            visited.add(identity)
+            children = []
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name in {".git", "__pycache__", "node_modules"}:
+                        continue
+                    try:
+                        path = os.path.realpath(entry.path) if entry.is_symlink() else entry.path
+                        if entry.is_dir():
+                            children.append(path)
+                        elif entry.name == "SKILL.md" and entry.is_file():
+                            yield Path(path)
+                    except OSError:
+                        continue
+            pending.extend(sorted(children, reverse=True))
+        except OSError:
+            continue
+
+
+def skill_metadata(path, key):
+    # Read only the front matter. A missing delimiter must not expose the body.
+    fields = {}
+    current = None
+    max_bytes = 64 * 1024
+    with path.open("rb") as source:
+        if source.readline(256).strip().removeprefix(b"\xef\xbb\xbf") != b"---":
+            return path.parent.name, ""
+        while source.tell() < max_bytes:
+            raw = source.readline(max_bytes - source.tell())
+            if not raw:
+                return path.parent.name, ""
+            line = raw.decode("utf-8", errors="replace").rstrip()
+            if line in {"---", "..."}:
+                break
+            if not line or line.lstrip().startswith("#"):
+                continue
+            if line[0].isspace():
+                if current:
+                    fields[current].append(line.strip())
+                continue
+            field, sep, value = line.partition(":")
+            current = field if sep and field in {"name", "description"} else None
+            if current:
+                value = value.strip()
+                fields[current] = [] if value.startswith((">", "|")) else [value]
+        else:
+            return path.parent.name, ""
+        if signature(path.stat()) != key:
+            raise OSError(f"Source changed during lookup: {path}. Retry.")
+
+    def scalar(field):
+        text = " ".join(fields.get(field, ()))
+        text = " ".join(text.split())
+        if len(text) >= 2 and text[0] == text[-1] and text[0] in ("'", '"'):
+            return text[1:-1]
+        return text
+
+    return scalar("name") or path.parent.name, scalar("description")
+
+
+def compact_target(path, root):
+    # An alias or a higher-priority skill may shadow the obvious short name.
+    target = path.parent if path.name == "SKILL.md" else path
+    home = Path.home()
+    candidates = [
+        target.relative_to(base).as_posix()
+        for base in (root, home / ".agents" / "skills")
+        if target.is_relative_to(base)
+    ]
+    if path.name == "SKILL.md":
+        candidates.append(target.name)
+    for candidate in dict.fromkeys(candidates):
+        if candidate.startswith(("-", "~")) or candidate in {"ko-writing", "remember", "recall"}:
+            continue
+        try:
+            if path in resolve_sources([candidate], root, search=False):
+                return candidate
+        except (OSError, ValueError):
+            pass
+    if target.is_relative_to(home):
+        return "~/" + target.relative_to(home).as_posix()
+    return str(target)
+
+
+def preview(text, terms, width):
+    if len(text) <= width:
+        return text
+    folded = text.casefold()
+    offset = min((index for term in terms if (index := folded.find(term)) >= 0), default=0)
+    # Reserve room for ellipses and keep the matching word in the excerpt.
+    start = min(max(0, offset - width // 3), len(text) - width + 3)
+    if start:
+        space = text.find(" ", start, offset)
+        if space >= 0:
+            start = space + 1
+    prefix = "..." if start else ""
+    end = start + width - len(prefix)
+    if end >= len(text):
+        return prefix + text[start:]
+    end -= 3
+    space = text.rfind(" ", offset + 1, end)
+    if space >= 0:
+        end = space
+    return prefix + text[start:end].rstrip(" .") + "..."
+
+
+def find_skills(roots, root, database, args):
+    terms = args.find.casefold().split()
+    phrase = " ".join(terms)
+    cached = {}
+    if database.is_file():
+        try:
+            with closing(sqlite3.connect(database, timeout=0.1)) as db:
+                cached = {
+                    path: (key, name, description)
+                    for path, key, name, description in db.execute(
+                        "SELECT path, signature, name, description FROM skill_metadata"
+                    )
+                }
+        except sqlite3.Error:
+            pass
+
+    # Only live files can match. Deleted or out-of-scope cache rows are ignored.
+    changes = []
+    matches = []
+    hits = 0
+    for path in dict.fromkeys(skill_paths(roots)):
+        try:
+            # Compare path stats on both platforms without opening each cached file.
+            key = signature(path.stat())
+            row = cached.get(str(path))
+            if row and row[0] == key:
+                _, name, description = row
+                hits += 1
+            else:
+                name, description = skill_metadata(path, key)
+                changes.append((str(path), key, name, description))
+        except (OSError, UnicodeError):
+            continue
+        title = name.casefold()
+        text = title + " " + description.casefold()
+        if all(term in text for term in terms):
+            words = re.split(r"[-_/ ]+", title)
+            rank = (
+                title != phrase, words != terms, -sum(term in words for term in terms),
+                not title.startswith(phrase), -sum(term in title for term in terms), title,
+            )
+            matches.append((rank, name, path, description))
+
+    if changes:
+        try:
+            database.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with closing(sqlite3.connect(database, timeout=0.1)) as db, db:
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS skill_metadata("
+                    "path TEXT PRIMARY KEY, signature TEXT, name TEXT, description TEXT)"
+                )
+                db.executemany("INSERT OR REPLACE INTO skill_metadata VALUES (?,?,?,?)", changes)
+        except (OSError, sqlite3.Error):
+            pass
+    if args.status:
+        print(f"{hits + len(changes)} skills, {hits} cached", file=sys.stderr)
+    for _, name, path, description in sorted(matches, key=lambda hit: hit[0])[:args.limit or 5]:
+        triggers = [term for term in terms if term not in name.casefold()]
+        if args.compact:
+            target = compact_target(path, root)
+            label = f"[{name}] " if name != path.parent.name else ""
+            print(f"{target}\t{label}{preview(description, triggers, 80)}")
+        else:
+            print(f"{name}\t{path}\t{preview(description, triggers, 160)}")
 
 
 def headings(lines):
@@ -132,7 +317,7 @@ def passages(body):
     yield heading, "\n".join(lines[start:])
 
 
-def search_files(names, query, root, database):
+def search_files(names, query, root, database, *, compact=False):
     terms = list(dict.fromkeys(query.lower().split()))
     if not terms:
         raise ValueError("Provide at least one search term")
@@ -225,6 +410,9 @@ def search_files(names, query, root, database):
         )
         for path, title, content in connection.execute(sql, values):
             text = " ".join(content.split())
+            if compact:
+                print(f"{compact_target(Path(path), root)}\t{title}\t{preview(text, terms, 80)}")
+                continue
             offsets = [text.lower().find(term) for term in terms]
             offset = max(0, min((n for n in offsets if n >= 0), default=0) - 32)
             print(f"{path} | {title}\n{text[offset : offset + 150]}")
@@ -416,13 +604,14 @@ def memory_command(verb, argv, root, database):
         parser.error("--repo must be a directory")
     if saving:
         database.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with sqlite3.connect(database) as connection:
+        with closing(sqlite3.connect(database)) as connection, connection:
             remember(connection, args, repo, root)
         return 0
     if not database.is_file():
         return 1
     mode = "rw" if args.search else "ro"
-    with sqlite3.connect(database.as_uri() + "?mode=" + mode, uri=True) as connection:
+    uri = database.as_uri() + "?mode=" + mode
+    with closing(sqlite3.connect(uri, uri=True)) as connection, connection:
         return recall(connection, args, repo, root)
 
 
@@ -432,12 +621,21 @@ def main(argv=None):
         description=__doc__,
         epilog="Use 'skill-lookup remember --help' or 'skill-lookup recall --help' for verified results.",
     )
+    parser.add_argument("--version", action="version", version=f"skill-lookup {__version__}")
     parser.add_argument(
         "files",
-        nargs="+",
-        help="Mix ko-writing, skill names, directories and Markdown paths in reading order",
+        nargs="*",
+        help="Skill names or Markdown paths in reading order, or directories for --find",
     )
     options = parser.add_mutually_exclusive_group()
+    options.add_argument(
+        "--find", metavar="WORDS", help="Find skills by name and description without loading bodies"
+    )
+    parser.add_argument("--limit", type=int, help="Maximum results for --find (default: 5)")
+    parser.add_argument(
+        "--compact", action="store_true",
+        help="Use short reusable paths and excerpts with --find or --search",
+    )
     options.add_argument(
         "--search",
         help="Find up to three sections matching all terms in specified files or skill directories",
@@ -457,9 +655,27 @@ def main(argv=None):
         if argv and argv[0] in {"remember", "recall"}:
             return memory_command(argv[0], argv[1:], root, database)
         args = parser.parse_args(argv)
+        if args.compact and args.find is None and args.search is None:
+            parser.error("--compact requires --find or --search")
+        if args.find is not None:
+            if not args.find.strip():
+                parser.error("--find requires at least one word")
+            if args.limit is not None and args.limit < 1:
+                parser.error("--limit must be positive")
+            roots = [Path(name).expanduser() for name in args.files]
+            for directory in roots:
+                if not directory.is_dir():
+                    parser.error(f"Expected a skill directory: {directory}")
+            roots = roots or [root, Path.home() / ".agents" / "skills"]
+            find_skills(roots, root, database, args)
+            return 0
+        if args.limit is not None:
+            parser.error("--limit requires --find")
+        if not args.files:
+            parser.error("provide a skill name or Markdown path")
         sources = resolve_sources(args.files, root, search=args.search is not None)
         if args.search is not None:
-            search_files(sources, args.search, root, database)
+            search_files(sources, args.search, root, database, compact=args.compact)
             return 0
         if args.section and len(sources) != 1:
             parser.error("--section requires one document")
