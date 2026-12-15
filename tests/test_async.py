@@ -30,7 +30,9 @@ class AsyncLookupTests(IsolatedAsyncioTestCase):
         for name in ("alpha", "beta", "gamma", "delta"):
             path = self.root / name / "SKILL.md"
             path.parent.mkdir(parents=True)
-            path.write_text(f"---\nname: {name}\n---\n# Usage\n{name} example\n", encoding="utf-8")
+            path.write_text(
+                f"---\nname: {name}\n---\n# Usage\n{name} example\n", encoding="utf-8", newline="\n"
+            )
 
     async def test_default_reads_overlap_off_loop_and_preserve_order(self) -> None:
         owner = threading.get_ident()
@@ -65,6 +67,16 @@ class AsyncLookupTests(IsolatedAsyncioTestCase):
         self.assertEqual((cached.status, cached.text), ("hit", "# Usage\nalpha example\n"))
         if os.name == "posix":
             self.assertEqual(self.database.stat().st_mode & 0o077, 0)
+
+    async def test_sections_preserve_source_line_endings_before_and_after_caching(self) -> None:
+        for name, newline in (("alpha", "\n"), ("beta", "\r\n")):
+            with self.subTest(newline=newline):
+                path = self.root / name / "SKILL.md"
+                section = f"# Usage{newline}{name} example{newline}"
+                path.write_bytes(f"intro{newline}{section}# Next{newline}".encode())
+                for status in ("refreshed", "hit"):
+                    (reading,) = await self.client.read(name, section="Usage")
+                    self.assertEqual((reading.status, reading.text), (status, section))
 
     async def test_concurrent_operations_share_no_sqlite_connection(self) -> None:
         source = self.home / "source"
