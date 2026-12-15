@@ -210,6 +210,23 @@ class LookupCLI(unittest.TestCase):
         self.assertNotIn("ko-writing", targets)
         self.assertCountEqual([self.lookup(target).stdout for target in targets], contents)
 
+    def test_compact_targets_use_resolved_home_and_skill_roots(self):
+        self.document(self.skills / "vendor/tool/SKILL.md", "---\ndescription: example\n---\n")
+        self.document(self.shared / "vendor/other/SKILL.md", "---\ndescription: example\n---\n")
+        self.document(self.shared / "vendor/other/notes.md", "## Notes\nexample\n")
+        # Exercise noncanonical base paths even when Windows short names are unavailable.
+        for key in ("HOME", "USERPROFILE", "CODEX_HOME"):
+            base = Path(self.env[key])
+            self.env[key] = str(base / ".." / base.name)
+        with self.subTest(mode="find"):
+            rows = self.lookup("--compact", "--find", "example").stdout.splitlines()
+            targets = [line.split("\t")[0] for line in rows]
+            self.assertEqual(targets, ["vendor/other", "vendor/tool"])
+        with self.subTest(mode="search"):
+            self.require_trigram()
+            result = self.lookup("--compact", "--search", "example", "vendor/other/notes.md")
+            self.assertEqual(result.stdout.split("\t")[0], "vendor/other/notes.md")
+
     def test_find_ranks_word_matches_before_substrings(self):
         for title in ("google-ai", "sdk-go", "go-build"):
             self.document(self.skills / title / "SKILL.md", f"---\nname: {title}\n---\n")

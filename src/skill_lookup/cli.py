@@ -169,16 +169,17 @@ def skill_metadata(path, key):
 
 
 def compact_target(path, root):
-    # An alias or a higher-priority skill may shadow the obvious short name.
     target = path.parent if path.name == "SKILL.md" else path
-    home = Path.home()
+    # Match the resolved paths from discovery and search, including Windows short names.
+    home = Path.home().resolve()
     candidates = [
         target.relative_to(base).as_posix()
-        for base in (root, home / ".agents" / "skills")
+        for base in (root.resolve(), (home / ".agents" / "skills").resolve())
         if target.is_relative_to(base)
     ]
     if path.name == "SKILL.md":
         candidates.append(target.name)
+    # An alias or a higher-priority skill may shadow the obvious short name.
     for candidate in dict.fromkeys(candidates):
         if candidate.startswith(("-", "~")) or candidate in {"ko-writing", "remember", "recall"}:
             continue
