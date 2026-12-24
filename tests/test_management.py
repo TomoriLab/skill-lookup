@@ -221,3 +221,24 @@ class SkillManagementTests(TestCase):
         self.assertEqual(locked[0].skill_path, "skills/legacy-tool")
         self.assertEqual(locked[0].commit, "a" * 40)
         self.assertTrue(self.manager.verify(["legacy-tool"])[0].ok)
+
+    def test_on_demand_load_active_and_unload_skills(self) -> None:
+        fake_home = self.root / "load-home"
+        skill_dir = self.store / "on-demand"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: on-demand\ndescription: test\n---\nbody\n", encoding="utf-8"
+        )
+
+        # Load into gemini target
+        loaded = self.manager.load_skills(["on-demand"], target="gemini", home=fake_home)
+        self.assertEqual(loaded, ["on-demand"])
+        active = self.manager.active_skills(target="all", home=fake_home)
+        self.assertEqual(len(active), 1)
+        self.assertEqual(active[0][0], "on-demand")
+
+        # Unload removes symlink but preserves store copy
+        unloaded = self.manager.unload_skills(["on-demand"], target="all", home=fake_home)
+        self.assertEqual(unloaded, ["on-demand"])
+        self.assertEqual(self.manager.active_skills(target="all", home=fake_home), [])
+        self.assertTrue((skill_dir / "SKILL.md").is_file())

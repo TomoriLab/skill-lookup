@@ -66,7 +66,19 @@ memory_app = _application()
 manage_app = _application()
 
 _MANAGE_COMMANDS = frozenset(
-    {"install", "update", "remove", "list", "verify", "pin", "search", "migrate"}
+    {
+        "install",
+        "update",
+        "remove",
+        "list",
+        "verify",
+        "pin",
+        "search",
+        "migrate",
+        "load",
+        "unload",
+        "active",
+    }
 )
 
 
@@ -404,6 +416,52 @@ def migrate_environment(
         f"{prefix}moved={len(report.moved)} locked={len(report.imported_lock)} "
         f"removed_symlinks={len(report.removed_symlinks)} skipped={len(report.skipped)}"
     )
+
+
+@manage_app.command("load")
+def load_skills_cmd(
+    names: Annotated[list[str], typer.Argument(help="Skill names to load into active directory")],
+    target: Annotated[
+        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+    ] = "agents",
+    no_verify: Annotated[
+        bool, typer.Option("--no-verify", help="Skip SHA-256 verification before loading")
+    ] = False,
+) -> None:
+    """Load (activate) only the needed skills on demand."""
+    loaded = _manager().load_skills(names, target=target, verify=not no_verify)
+    print(f"loaded ({target}): {', '.join(loaded)}")
+
+
+@manage_app.command("unload")
+def unload_skills_cmd(
+    names: Annotated[list[str] | None, typer.Argument(help="Skill names to unload")] = None,
+    unload_all: Annotated[bool, typer.Option("--all", help="Unload all active skills")] = False,
+    target: Annotated[
+        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+    ] = "all",
+) -> None:
+    """Unload (deactivate) skills when no longer needed."""
+    unloaded = _manager().unload_skills(names or (), unload_all=unload_all, target=target)
+    if unloaded:
+        print(f"unloaded: {', '.join(unloaded)}")
+    else:
+        print("unloaded: none")
+
+
+@manage_app.command("active")
+def active_skills_cmd(
+    target: Annotated[
+        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+    ] = "all",
+) -> None:
+    """List currently loaded (active) skills."""
+    items = _manager().active_skills(target=target)
+    if not items:
+        print("active: none")
+        return
+    for name, directory in items:
+        print(f"{name}\t{directory}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

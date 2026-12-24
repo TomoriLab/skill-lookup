@@ -567,3 +567,103 @@ class SkillManager:
             skipped=tuple(skipped),
             dry_run=dry_run,
         )
+
+    @staticmethod
+    def _target_dirs(target: str, home: Path) -> tuple[Path, ...]:
+        mapping = {
+            "agents": (home / ".agents" / "skills",),
+            "gemini": (home / ".gemini" / "config" / "skills",),
+            "claude": (home / ".claude" / "skills",),
+            "all": (
+                home / ".agents" / "skills",
+                home / ".gemini" / "config" / "skills",
+                home / ".claude" / "skills",
+            ),
+        }
+        if target not in mapping:
+            raise ValueError(f"Unknown target '{target}'. Choose from: agents, gemini, claude, all")
+        return mapping[target]
+
+    def load_skills(
+        self,
+        names: Sequence[str],
+        *,
+        target: str = "agents",
+        home: Path | None = None,
+        verify: bool = True,
+    ) -> list[str]:
+        """Activate (symlink) selected skills from the store into an agent directory."""
+        if not names:
+            raise ValueError("Provide at least one skill name to load")
+        base_home = home if home is not None else Path.home()
+        lockfile = self.lockfile_store.load()
+        target_dirs = self._target_dirs(target, base_home)
+        loaded: list[str] = []
+        for skill_name in names:
+            source = self.store / skill_name
+            if not (source / "SKILL.md").is_file():
+                raise ValueError(f"Skill not found in store: {skill_name}")
+            if verify and skill_name in lockfile.skills:
+                result = self._verify_one(lockfile.skills[skill_name])
+                if not result.ok:
+                    raise ValueError(
+                        f"Refusing to load tampered skill '{skill_name}' ({result.status})"
+                    )
+            for directory in target_dirs:
+                directory.mkdir(parents=True, exist_ok=True)
+                link = directory / skill_name
+                if link.is_symlink():
+                    if link.resolve() == source.resolve():
+                        continue
+                    link.unlink()
+                elif link.exists():
+                    raise ValueError(f"Non-symlink already exists at {link}")
+                link.symlink_to(source)
+            loaded.append(skill_name)
+        return loaded
+
+    def unload_skills(
+        self,
+        names: Sequence[str] = (),
+        *,
+        unload_all: bool = False,
+        target: str = "all",
+        home: Path | None = None,
+    ) -> list[str]:
+        """Deactivate (remove symlinks for) loaded skills without touching the store."""
+        if not names and not unload_all:
+            raise ValueError("Provide skill names or --all to unload")
+        base_home = home if home is not None else Path.home()
+        resolved_store = self.store.resolve()
+        target_dirs = self._target_dirs(target, base_home)
+        unloaded: list[str] = []
+        requested = set(names)
+        for directory in target_dirs:
+            if not directory.is_dir():
+                continue
+            for entry in sorted(directory.iterdir()):
+                if not entry.is_symlink():
+                    continue
+                if not unload_all and entry.name not in requested:
+                    continue
+                if entry.resolve().is_relative_to(resolved_store):
+                    entry.unlink()
+                    if entry.name not in unloaded:
+                        unloaded.append(entry.name)
+        return unloaded
+
+    def active_skills(
+        self, *, target: str = "all", home: Path | None = None
+    ) -> list[tuple[str, str]]:
+        """List currently loaded (symlinked) skills in target agent directories."""
+        base_home = home if home is not None else Path.home()
+        resolved_store = self.store.resolve()
+        target_dirs = self._target_dirs(target, base_home)
+        active: list[tuple[str, str]] = []
+        for directory in target_dirs:
+            if not directory.is_dir():
+                continue
+            for entry in sorted(directory.iterdir()):
+                if entry.is_symlink() and entry.resolve().is_relative_to(resolved_store):
+                    active.append((entry.name, str(directory)))
+        return active
