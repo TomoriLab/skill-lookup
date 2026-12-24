@@ -119,7 +119,18 @@ class SkillFiles:
             if (
                 candidate.startswith(("-", "~"))
                 or candidate in self.aliases
-                or candidate in {"remember", "recall"}
+                or candidate
+                in {
+                    "remember",
+                    "recall",
+                    "install",
+                    "update",
+                    "remove",
+                    "list",
+                    "verify",
+                    "pin",
+                    "search",
+                }
             ):
                 continue
             try:

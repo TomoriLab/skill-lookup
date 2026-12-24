@@ -193,7 +193,7 @@ class StorageTests(TestCase):
             "SKILL_LOOKUP_DIRS": str(extra),
         }
         with patch.dict(os.environ, env, clear=False):
-            lookup = AsyncSkillLookup(root=self.root, database=self.database, home=self.root)
+            lookup = AsyncSkillLookup(root=self.root, database=self.database)
         self.assertEqual(
             list(lookup.files.resolve(["plugged", "archived"])),
             [extra_skill.resolve(), store_skill.resolve()],

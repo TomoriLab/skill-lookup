@@ -44,6 +44,7 @@ import typer
 from typer.main import get_command
 
 lazy from skill_lookup.api import AsyncSkillLookup, InvalidRequest
+lazy from skill_lookup.application.manager import SecurityBlockError, SkillManager
 lazy from skill_lookup.domain.memory import Dependencies
 lazy from skill_lookup.presentation import Renderer
 
@@ -62,6 +63,14 @@ def _application() -> typer.Typer:
 # A variadic list of skills and a subcommand cannot share the same positional slot.
 app = _application()
 memory_app = _application()
+manage_app = _application()
+
+_MANAGE_COMMANDS = frozenset({"install", "update", "remove", "list", "verify", "pin", "search"})
+
+
+def _manager() -> SkillManager:
+    client = AsyncSkillLookup()
+    return SkillManager(client.files.store)
 
 
 def _as_command[**P](operation: Callable[P, Awaitable[None]]) -> Callable[P, None]:
@@ -221,14 +230,149 @@ async def lookup(
         print(text, end="")
 
 
+@manage_app.command("install")
+def install_skill(
+    source: Annotated[str, typer.Argument(help="Git URL or local path")],
+    path: Annotated[str | None, typer.Option("--path", help="Skill path inside repository")] = None,
+    name: Annotated[
+        str | None, typer.Option("--name", help="Override installed skill name")
+    ] = None,
+    ref: Annotated[str | None, typer.Option("--ref", help="Git branch, tag or commit SHA")] = None,
+    pin: Annotated[bool, typer.Option("--pin", help="Pin skill to this version")] = False,
+    allow_scripts: Annotated[
+        bool, typer.Option("--allow-scripts", help="Allow installing skills with scripts")
+    ] = False,
+    trust: Annotated[
+        bool, typer.Option("--trust", help="Allow untrusted sources or high-risk findings")
+    ] = False,
+    force: Annotated[
+        bool, typer.Option("--force", help="Overwrite existing skill directory")
+    ] = False,
+) -> None:
+    """Install a skill into the local store with supply-chain checks."""
+    locked, report = _manager().install(
+        source,
+        skill_path=path,
+        name=name,
+        ref=ref,
+        pin=pin,
+        allow_scripts=allow_scripts,
+        trust=trust,
+        force=force,
+    )
+    pin_tag = " [pinned]" if locked.pinned else ""
+    print(
+        f"installed {locked.name} ({locked.commit[:12]}){pin_tag} sha256:{locked.tree_sha256[:12]}"
+    )
+    if report.findings:
+        print(f"audit: {len(report.findings)} finding(s)", file=sys.stderr)
+
+
+@manage_app.command("update")
+def update_skills(
+    names: Annotated[
+        list[str] | None, typer.Argument(help="Skills to update (default: all)")
+    ] = None,
+    force: Annotated[bool, typer.Option("--force", help="Also update pinned skills")] = False,
+    allow_scripts: Annotated[
+        bool, typer.Option("--allow-scripts", help="Allow updated skills with new scripts")
+    ] = False,
+    trust: Annotated[
+        bool, typer.Option("--trust", help="Allow untrusted sources or high-risk findings")
+    ] = False,
+) -> None:
+    """Update managed skills from their recorded sources."""
+    for skill_name, outcome in _manager().update(
+        names or (), force=force, allow_scripts=allow_scripts, trust=trust
+    ):
+        print(f"{skill_name}\t{outcome}")
+
+
+@manage_app.command("remove")
+def remove_skill(
+    name: Annotated[str, typer.Argument(help="Installed skill name to remove")],
+) -> None:
+    """Remove an installed skill and its lockfile entry."""
+    _manager().remove(name)
+    print(f"removed {name}")
+
+
+@manage_app.command("list")
+def list_skills() -> None:
+    """List skills managed in the local lockfile."""
+    for item in _manager().list_skills():
+        pin_tag = "pinned" if item.pinned else "floating"
+        print(
+            f"{item.name}\t{item.ref}\t{item.commit[:12]}\t{pin_tag}\tsha256:{item.tree_sha256[:12]}"
+        )
+
+
+@manage_app.command("verify")
+def verify_skills(
+    names: Annotated[
+        list[str] | None, typer.Argument(help="Skills to verify (default: all)")
+    ] = None,
+) -> None:
+    """Verify installed skills against recorded SHA-256 digests."""
+    results = _manager().verify(names or ())
+    failed = False
+    for item in results:
+        if item.ok:
+            print(f"{item.name}\tok")
+        else:
+            failed = True
+            details = []
+            if item.modified:
+                details.append(f"modified={','.join(item.modified)}")
+            if item.missing:
+                details.append(f"missing={','.join(item.missing)}")
+            if item.extra:
+                details.append(f"extra={','.join(item.extra)}")
+            suffix = f"\t{' '.join(details)}" if details else ""
+            print(f"{item.name}\t{item.status}{suffix}")
+    if failed:
+        raise typer.Exit(1)
+
+
+@manage_app.command("pin")
+def pin_skill(
+    name: Annotated[str, typer.Argument(help="Managed skill name")],
+    ref: Annotated[
+        str | None, typer.Option("--ref", help="Switch to and pin a specific ref")
+    ] = None,
+    unpin: Annotated[bool, typer.Option("--unpin", help="Remove version pin")] = False,
+) -> None:
+    """Pin or unpin a managed skill version."""
+    updated = _manager().pin(name, ref=ref, unpin=unpin)
+    state = "pinned" if updated.pinned else "unpinned"
+    print(f"{updated.name}\t{state}\t{updated.ref}\t{updated.commit[:12]}")
+
+
+@manage_app.command("search")
+def search_remote_skills(
+    source: Annotated[str, typer.Argument(help="Git URL or local path to inspect")],
+    query: Annotated[str, typer.Argument(help="Optional search terms")] = "",
+    ref: Annotated[str | None, typer.Option("--ref", help="Git branch, tag or commit SHA")] = None,
+    trust: Annotated[bool, typer.Option("--trust", help="Allow untrusted sources")] = False,
+) -> None:
+    """Inspect skills available in a remote Git repository or local directory."""
+    for item in _manager().search_source(source, query, ref=ref, trust=trust):
+        print(f"{item.name}\t{item.skill_path}\t{item.description}")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
-    command = memory_app if args and args[0] in {"remember", "recall"} else app
+    if args and args[0] in {"remember", "recall"}:
+        command = memory_app
+    elif args and args[0] in _MANAGE_COMMANDS:
+        command = manage_app
+    else:
+        command = app
     try:
         get_command(command).main(args=args, prog_name="skill-lookup")
     except SystemExit as exit_status:
         return exit_status.code if isinstance(exit_status.code, int) else 1
-    except (OSError, ValueError, sqlite3.Error) as error:
+    except (OSError, ValueError, RuntimeError, sqlite3.Error, SecurityBlockError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

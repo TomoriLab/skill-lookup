@@ -42,10 +42,15 @@ class AsyncSkillLookup:
     ) -> None:
         if max_concurrency < 1:
             raise InvalidRequest("max_concurrency must be positive")
+        custom_home = home is not None
         home = home if home is not None else Path.home()
         root = root or Path(os.environ.get("CODEX_HOME", home / ".codex")) / "skills"
         cache = Path(os.environ.get("XDG_CACHE_HOME", home / ".cache")).absolute()
-        data_home = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share")).expanduser()
+        data_home = (
+            home / ".local" / "share"
+            if custom_home
+            else Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share")).expanduser()
+        )
         store = data_home / "skill-lookup" / "skills"
         if extra_roots is None:
             raw_dirs = os.environ.get("SKILL_LOOKUP_DIRS", "")
