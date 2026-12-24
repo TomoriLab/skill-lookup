@@ -35,7 +35,9 @@ skill-lookup --compact --find "clang" --find "dynamic linking" --limit 2
 skill-lookup --find "build" .agents/skills
 ```
 
-`--find`는 `$CODEX_HOME/skills`(기본값 `~/.codex/skills`)와 `~/.agents/skills`의 하위 디렉터리를 검색한다. 디렉터리를 지정하면 해당 경로만 검색한다.
+`--find`는 `$CODEX_HOME/skills`(기본값 `~/.codex/skills`), `SKILL_LOOKUP_DIRS`(환경 변수, 경로 구분자로 여러 개 지정 가능), `~/.agents/skills`, `$XDG_DATA_HOME/skill-lookup/skills`(기본값 `~/.local/share/skill-lookup/skills`)의 하위 디렉터리를 순서대로 검색한다. 디렉터리를 직접 지정하면 해당 경로만 검색한다.
+
+에이전트가 `~/.agents/skills` 같은 자동 탐색 디렉터리의 스킬을 매 대화마다 프롬프트에 주입해 토큰을 과도하게 소비하는 경우, 스킬을 `~/.local/share/skill-lookup/skills`로 옮겨 두면 자동 주입을 막으면서 `skill-lookup`으로 필요할 때만 검색해 읽을 수 있다.
 
 이름과 설명에서 검색어가 모두 들어간 스킬을 찾는다. 이름이 정확히 일치하는 스킬부터 기본 5개까지 보여 준다. 각 줄에는 이름, `SKILL.md` 절대 경로, 설명 일부가 탭으로 구분되어 나온다. 본문은 검색하지 않는다. `--status`를 붙이면 확인한 스킬 수와 캐시 적중 건수를 볼 수 있다.
 

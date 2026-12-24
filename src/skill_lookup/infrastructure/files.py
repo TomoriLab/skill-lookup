@@ -51,10 +51,27 @@ class SkillFiles:
         }
     )
 
-    def __init__(self, root: Path, *, home: Path | None = None) -> None:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        home: Path | None = None,
+        extra_roots: Sequence[Path] = (),
+        store: Path | None = None,
+    ) -> None:
         self.home = home if home is not None else Path.home()
         self.root = root
         self.shared = self.home / ".agents" / "skills"
+        self.store = (
+            store
+            if store is not None
+            else self.home / ".local" / "share" / "skill-lookup" / "skills"
+        )
+        self.roots = tuple(
+            dict.fromkeys(
+                (self.root, *(p.expanduser() for p in extra_roots), self.shared, self.store)
+            )
+        )
 
     def resolve(self, arguments: Iterable[str], *, search: bool = False) -> dict[Path, str]:
         # Resolve the full bundle before printing, including any missing references.
@@ -63,8 +80,10 @@ class SkillFiles:
             for name in self.aliases.get(argument, (argument,)):
                 path = Path(name).expanduser()
                 if not path.is_absolute():
-                    primary, shared = self.root / path, self.shared / path
-                    path = shared if not primary.exists() and shared.exists() else primary
+                    path = next(
+                        (candidate for base in self.roots if (candidate := base / path).exists()),
+                        self.root / path,
+                    )
                 # Preserve the original bundle on installations without im-not-ai.
                 if (
                     argument == "ko-writing"
@@ -83,17 +102,15 @@ class SkillFiles:
         return sources
 
     @cached_property
-    def _bases(self) -> tuple[Path, Path, Path]:
+    def _bases(self) -> tuple[tuple[Path, ...], Path]:
         # Resolve Windows short names and symlinks once per command.
-        return self.root.resolve(), self.shared.resolve(), self.home.resolve()
+        return tuple(base.resolve() for base in self.roots), self.home.resolve()
 
     def compact_target(self, path: Path) -> str:
         target = path.parent if path.name == "SKILL.md" else path
-        root, shared, home = self._bases
+        bases, home = self._bases
         candidates = [
-            target.relative_to(base).as_posix()
-            for base in (root, shared)
-            if target.is_relative_to(base)
+            target.relative_to(base).as_posix() for base in bases if target.is_relative_to(base)
         ]
         if path.name == "SKILL.md":
             candidates.append(target.name)
@@ -117,7 +134,7 @@ class SkillFiles:
     def scan(self, roots: Sequence[Path]) -> dict[str, Signature]:
         # Dict order is the tie breaker for equal scores, even across overlapping roots.
         versions: dict[str, Signature] = {}
-        pending = [os.path.realpath(root) for root in reversed(roots or (self.root, self.shared))]
+        pending = [os.path.realpath(root) for root in reversed(roots or self.roots)]
         visited: set[tuple[int, int] | str] = set()
         while pending:
             directory = pending.pop()

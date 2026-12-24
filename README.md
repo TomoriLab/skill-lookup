@@ -35,7 +35,9 @@ skill-lookup --compact --find "clang" --find "dynamic linking" --limit 2
 skill-lookup --find "build" .agents/skills
 ```
 
-By default, `--find` searches `$CODEX_HOME/skills` (usually `~/.codex/skills`) and `~/.agents/skills`. Specify directories to search only those roots.
+By default, `--find` searches `$CODEX_HOME/skills` (usually `~/.codex/skills`), `SKILL_LOOKUP_DIRS` (path-separated environment variable), `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` (usually `~/.local/share/skill-lookup/skills`). Specify directories to search only those roots.
+
+If an agent auto-discovers `~/.agents/skills` and injects every skill into every prompt, move bulk skills to `~/.local/share/skill-lookup/skills` so they stay out of the system prompt while remaining searchable on demand via `skill-lookup`.
 
 All query terms must appear in the name or description. Exact names rank first. The default output contains up to five tab-separated rows with the name, absolute path to `SKILL.md` and a description excerpt. Discovery skips the document body. Add `--status` to see the number of scanned and cached skills on stderr.
 
@@ -53,7 +55,7 @@ skill-lookup --search 'RUNPATH' dynamic-linking
 skill-lookup --compact --search 'RUNPATH' dynamic-linking
 ```
 
-Combine names and Markdown paths in reading order. Each file appears once. Relative names resolve under `$CODEX_HOME/skills` first, then `~/.agents/skills`.
+Combine names and Markdown paths in reading order. Each file appears once. Relative names resolve under `$CODEX_HOME/skills`, `SKILL_LOOKUP_DIRS`, `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` in that order.
 
 The `ko-writing` alias reads `effective-writing`, its base writing guide and `ai-slop-thresher`. It also includes [im-not-ai](https://github.com/epoko77-ai/im-not-ai)'s Codex skill, `humanize-korean`, when installed. Adding, editing or removing that file invalidates saved results that depend on the bundle.
 

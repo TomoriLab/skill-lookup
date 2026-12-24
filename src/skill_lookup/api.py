@@ -37,6 +37,7 @@ class AsyncSkillLookup:
         root: Path | None = None,
         database: Path | None = None,
         home: Path | None = None,
+        extra_roots: Sequence[Path] | None = None,
         max_concurrency: int = 4,
     ) -> None:
         if max_concurrency < 1:
@@ -44,8 +45,13 @@ class AsyncSkillLookup:
         home = home if home is not None else Path.home()
         root = root or Path(os.environ.get("CODEX_HOME", home / ".codex")) / "skills"
         cache = Path(os.environ.get("XDG_CACHE_HOME", home / ".cache")).absolute()
+        data_home = Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share")).expanduser()
+        store = data_home / "skill-lookup" / "skills"
+        if extra_roots is None:
+            raw_dirs = os.environ.get("SKILL_LOOKUP_DIRS", "")
+            extra_roots = tuple(Path(item) for item in raw_dirs.split(os.pathsep) if item.strip())
         self.database = database or cache / "codex-skill-lookup" / "v1.sqlite3"
-        self.files = SkillFiles(root, home=home)
+        self.files = SkillFiles(root, home=home, extra_roots=extra_roots, store=store)
         self.cache = SQLiteCache(self.database)
         self._limit = max_concurrency
         self._slots = asyncio.Semaphore(max_concurrency)
