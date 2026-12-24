@@ -65,7 +65,9 @@ app = _application()
 memory_app = _application()
 manage_app = _application()
 
-_MANAGE_COMMANDS = frozenset({"install", "update", "remove", "list", "verify", "pin", "search"})
+_MANAGE_COMMANDS = frozenset(
+    {"install", "update", "remove", "list", "verify", "pin", "search", "migrate"}
+)
 
 
 def _manager() -> SkillManager:
@@ -358,6 +360,31 @@ def search_remote_skills(
     """Inspect skills available in a remote Git repository or local directory."""
     for item in _manager().search_source(source, query, ref=ref, trust=trust):
         print(f"{item.name}\t{item.skill_path}\t{item.description}")
+
+
+@manage_app.command("migrate")
+def migrate_environment(
+    agents_dir: Annotated[
+        Path | None,
+        typer.Option("--agents-dir", help="Legacy .agents directory (default: ~/.agents)"),
+    ] = None,
+    clean_symlinks: Annotated[
+        bool,
+        typer.Option("--clean-symlinks/--no-clean-symlinks", help="Remove auto-discovery symlinks"),
+    ] = True,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Preview migration without modifying files")
+    ] = False,
+) -> None:
+    """Migrate legacy ~/.agents/skills and symlinks into the skill-lookup store."""
+    report = _manager().migrate(
+        agents_dir=agents_dir, clean_symlinks=clean_symlinks, dry_run=dry_run
+    )
+    prefix = "[dry-run] " if report.dry_run else ""
+    print(
+        f"{prefix}moved={len(report.moved)} locked={len(report.imported_lock)} "
+        f"removed_symlinks={len(report.removed_symlinks)} skipped={len(report.skipped)}"
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

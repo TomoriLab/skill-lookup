@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
+lazy import json
 lazy import shutil
 lazy import tempfile
 
@@ -36,6 +37,14 @@ class RemoteSkill(NamedTuple):
     name: str
     skill_path: str
     description: str
+
+
+class MigrationReport(NamedTuple):
+    moved: tuple[str, ...]
+    imported_lock: tuple[str, ...]
+    removed_symlinks: tuple[str, ...]
+    skipped: tuple[str, ...]
+    dry_run: bool
 
 
 def _utc_now() -> str:
@@ -365,3 +374,106 @@ class SkillManager:
                 RemoteSkill(skill.name, rel_map[skill.location], skill.description)
                 for skill in selected
             ]
+
+    def migrate(
+        self,
+        *,
+        home: Path | None = None,
+        agents_dir: Path | None = None,
+        clean_symlinks: bool = True,
+        dry_run: bool = False,
+    ) -> MigrationReport:
+        """Migrate legacy ~/.agents/skills and agent symlinks into the skill-lookup store."""
+        base_home = home if home is not None else Path.home()
+        legacy_root = agents_dir if agents_dir is not None else base_home / ".agents"
+        legacy_skills = legacy_root / "skills"
+        legacy_lock_path = legacy_root / ".skill-lock.json"
+
+        legacy_meta: dict[str, dict[str, str]] = {}
+        if legacy_lock_path.is_file():
+            try:
+                raw = json.loads(legacy_lock_path.read_text(encoding="utf-8"))
+                raw_skills = raw.get("skills", {})
+                if isinstance(raw_skills, dict):
+                    legacy_meta = {str(k): v for k, v in raw_skills.items() if isinstance(v, dict)}
+            except OSError, ValueError:
+                legacy_meta = {}
+
+        moved: list[str] = []
+        skipped: list[str] = []
+        if legacy_skills.is_dir():
+            if not dry_run:
+                self.store.mkdir(parents=True, exist_ok=True)
+            for entry in sorted(legacy_skills.iterdir()):
+                if entry.name.startswith(".") or not entry.is_dir() or entry.is_symlink():
+                    continue
+                target = self.store / entry.name
+                if target.exists():
+                    skipped.append(entry.name)
+                    continue
+                if not dry_run:
+                    shutil.move(str(entry), str(target))
+                moved.append(entry.name)
+
+        removed_symlinks: list[str] = []
+        if clean_symlinks:
+            symlink_dirs = (
+                base_home / ".gemini" / "config" / "skills",
+                base_home / ".claude" / "skills",
+            )
+            for directory in symlink_dirs:
+                if not directory.is_dir():
+                    continue
+                for entry in sorted(directory.iterdir()):
+                    if entry.is_symlink():
+                        if not dry_run:
+                            entry.unlink()
+                        removed_symlinks.append(str(entry))
+
+        lockfile = self.lockfile_store.load()
+        imported_lock: list[str] = []
+        now = _utc_now()
+        if self.store.is_dir():
+            for entry in sorted(self.store.iterdir()):
+                if entry.name.startswith(".") or not entry.is_dir() or entry.is_symlink():
+                    continue
+                if entry.name in lockfile.skills or not (entry / "SKILL.md").is_file():
+                    continue
+                imported_lock.append(entry.name)
+                if dry_run:
+                    continue
+                try:
+                    tree_sha256, files = hash_skill_tree(entry)
+                    report = audit_skill_directory(entry)
+                except OSError, ValueError:
+                    continue
+                meta = legacy_meta.get(entry.name, {})
+                raw_skill_path = str(meta.get("skillPath", "."))
+                if raw_skill_path.endswith("/SKILL.md"):
+                    raw_skill_path = raw_skill_path.removesuffix("/SKILL.md")
+                elif raw_skill_path == "SKILL.md":
+                    raw_skill_path = "."
+                lockfile.skills[entry.name] = LockedSkill(
+                    name=entry.name,
+                    source_url=str(meta.get("sourceUrl") or str(entry)),
+                    skill_path=raw_skill_path or ".",
+                    ref=str(meta.get("ref") or ("main" if meta.get("sourceUrl") else "local")),
+                    commit=str(meta.get("commit") or "local"),
+                    pinned=False,
+                    tree_sha256=tree_sha256,
+                    files=files,
+                    installed_at=str(meta.get("installedAt") or now),
+                    updated_at=str(meta.get("updatedAt") or now),
+                    has_scripts=report.has_scripts,
+                )
+
+        if not dry_run and imported_lock:
+            self.lockfile_store.save(lockfile)
+
+        return MigrationReport(
+            moved=tuple(moved),
+            imported_lock=tuple(imported_lock),
+            removed_symlinks=tuple(removed_symlinks),
+            skipped=tuple(skipped),
+            dry_run=dry_run,
+        )

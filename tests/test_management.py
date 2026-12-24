@@ -165,3 +165,59 @@ class SkillManagementTests(TestCase):
         self.manager.remove("demo")
         self.assertFalse((self.store / "demo").exists())
         self.assertEqual(self.manager.list_skills(), [])
+
+    def test_migrate_moves_legacy_skills_imports_lock_and_cleans_symlinks(self) -> None:
+        import json
+
+        fake_home = self.root / "fake-home"
+        legacy_skill = fake_home / ".agents" / "skills" / "legacy-tool"
+        legacy_skill.mkdir(parents=True)
+        (legacy_skill / "SKILL.md").write_text(
+            "---\nname: legacy-tool\ndescription: Legacy skill\n---\nbody\n", encoding="utf-8"
+        )
+        (fake_home / ".agents" / ".skill-lock.json").write_text(
+            json.dumps(
+                {
+                    "skills": {
+                        "legacy-tool": {
+                            "sourceUrl": "https://github.com/TomoriLab/example.git",
+                            "skillPath": "skills/legacy-tool/SKILL.md",
+                            "commit": "a" * 40,
+                            "installedAt": "2026-01-01T00:00:00Z",
+                            "updatedAt": "2026-01-02T00:00:00Z",
+                        }
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
+        gemini_skills = fake_home / ".gemini" / "config" / "skills"
+        claude_skills = fake_home / ".claude" / "skills"
+        gemini_skills.mkdir(parents=True)
+        claude_skills.mkdir(parents=True)
+        (gemini_skills / "legacy-tool").symlink_to(legacy_skill)
+        (claude_skills / "legacy-tool").symlink_to(legacy_skill)
+
+        # Dry run makes no changes
+        preview = self.manager.migrate(home=fake_home, dry_run=True)
+        self.assertTrue(preview.dry_run)
+        self.assertEqual(preview.moved, ("legacy-tool",))
+        self.assertEqual(len(preview.removed_symlinks), 2)
+        self.assertTrue(legacy_skill.exists())
+
+        # Real migration
+        report = self.manager.migrate(home=fake_home)
+        self.assertEqual(report.moved, ("legacy-tool",))
+        self.assertEqual(report.imported_lock, ("legacy-tool",))
+        self.assertEqual(len(report.removed_symlinks), 2)
+        self.assertFalse(legacy_skill.exists())
+        self.assertTrue((self.store / "legacy-tool" / "SKILL.md").is_file())
+        self.assertFalse((gemini_skills / "legacy-tool").exists())
+        self.assertFalse((claude_skills / "legacy-tool").exists())
+
+        locked = self.manager.list_skills()
+        self.assertEqual(len(locked), 1)
+        self.assertEqual(locked[0].source_url, "https://github.com/TomoriLab/example.git")
+        self.assertEqual(locked[0].skill_path, "skills/legacy-tool")
+        self.assertEqual(locked[0].commit, "a" * 40)
+        self.assertTrue(self.manager.verify(["legacy-tool"])[0].ok)
