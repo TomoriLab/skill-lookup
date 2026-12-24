@@ -79,22 +79,28 @@ def hash_skill_tree(root: Path) -> tuple[str, frozendict[str, str]]:
     """Compute a deterministic SHA-256 tree digest and per-file digests."""
     resolved_root = root.resolve(strict=True)
     files: dict[str, str] = {}
+    pending = [resolved_root]
 
-    for folder, directories, filenames in os.walk(resolved_root, followlinks=False):
-        directories[:] = sorted(d for d in directories if d != ".git")
-        current = Path(folder)
-        for name in sorted(filenames):
-            entry = current / name
-            if entry.is_symlink():
-                target = entry.resolve()
-                if not target.is_relative_to(resolved_root):
-                    raise ValueError(f"Symlink escapes skill root: {entry}")
-                continue
-            if not entry.is_file():
-                continue
-            rel = entry.relative_to(resolved_root).as_posix()
-            digest = hashlib.sha256(entry.read_bytes()).hexdigest()
-            files[rel] = digest
+    while pending:
+        current = pending.pop()
+        subdirs: list[Path] = []
+        with os.scandir(current) as entries:
+            for entry in entries:
+                if entry.name == ".git":
+                    continue
+                path = Path(entry.path)
+                if entry.is_symlink():
+                    target = path.resolve()
+                    if not target.is_relative_to(resolved_root):
+                        raise ValueError(f"Symlink escapes skill root: {path}")
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    subdirs.append(path)
+                elif entry.is_file(follow_symlinks=False):
+                    rel = path.relative_to(resolved_root).as_posix()
+                    with path.open("rb") as stream:
+                        files[rel] = hashlib.file_digest(stream, "sha256").hexdigest()
+        pending.extend(subdirs)
 
     tree_hasher = hashlib.sha256()
     for rel, digest in sorted(files.items()):

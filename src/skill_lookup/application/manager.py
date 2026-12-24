@@ -8,6 +8,7 @@ from typing import NamedTuple
 lazy import json
 lazy import shutil
 lazy import tempfile
+lazy from concurrent.futures import ThreadPoolExecutor
 
 from skill_lookup.domain.lockfile import LockedSkill, hash_skill_tree
 from skill_lookup.domain.security import AuditReport, audit_skill_directory, validate_source_url
@@ -221,6 +222,58 @@ class SkillManager:
             self.lockfile_store.save(lockfile)
             return locked, report
 
+    def _install_from_checkout(
+        self,
+        checkout_dir: Path,
+        *,
+        source_url: str,
+        commit: str,
+        resolved_ref: str,
+        skill_path: str | None,
+        name: str | None,
+        pin: bool,
+        allow_scripts: bool,
+        trust: bool,
+        force: bool,
+        existing: LockedSkill | None,
+        stage_root: Path,
+    ) -> tuple[LockedSkill, AuditReport]:
+        src_skill_dir, rel_skill_path = _locate_skill_dir(checkout_dir, skill_path)
+        staged_skill = stage_root / f"skill-{os.getpid()}-{id(src_skill_dir)}"
+        _copy_skill_tree(src_skill_dir, staged_skill)
+
+        report = audit_skill_directory(staged_skill)
+        _enforce_audit(report, allow_scripts=allow_scripts, trust=trust)
+
+        skill_name = name or _read_skill_name(staged_skill, src_skill_dir.name)
+        if "/" in skill_name or "\\" in skill_name or skill_name in {".", ".."}:
+            raise ValueError(f"Invalid skill name: {skill_name}")
+
+        target_dir = self.store / skill_name
+        if target_dir.exists() and not force and existing is None:
+            raise ValueError(
+                f"Skill directory '{target_dir}' already exists. Pass --force to overwrite."
+            )
+
+        tree_sha256, files = hash_skill_tree(staged_skill)
+        _atomic_replace_dir(staged_skill, target_dir)
+
+        now = _utc_now()
+        locked = LockedSkill(
+            name=skill_name,
+            source_url=source_url,
+            skill_path=rel_skill_path,
+            ref=resolved_ref,
+            commit=commit,
+            pinned=pin,
+            tree_sha256=tree_sha256,
+            files=files,
+            installed_at=existing.installed_at if existing else now,
+            updated_at=now,
+            has_scripts=report.has_scripts,
+        )
+        return locked, report
+
     def update(
         self,
         names: Sequence[str] = (),
@@ -231,31 +284,67 @@ class SkillManager:
     ) -> list[tuple[str, str]]:
         lockfile = self.lockfile_store.load()
         targets = list(names) if names else sorted(lockfile.skills)
-        results: list[tuple[str, str]] = []
+        outcomes: dict[str, str] = {}
+        grouped: dict[tuple[str, str], list[LockedSkill]] = {}
+
         for skill_name in targets:
             entry = lockfile.skills.get(skill_name)
             if entry is None:
                 raise ValueError(f"Managed skill not found in lockfile: {skill_name}")
             if entry.pinned and not force:
-                results.append((skill_name, f"skipped (pinned at {entry.commit[:12]})"))
+                outcomes[skill_name] = f"skipped (pinned at {entry.commit[:12]})"
                 continue
-            updated, _ = self.install(
-                entry.source_url,
-                skill_path=None if entry.skill_path == "." else entry.skill_path,
-                name=entry.name,
-                ref=None if entry.ref == "local" else entry.ref,
-                pin=entry.pinned,
-                allow_scripts=allow_scripts or entry.has_scripts,
-                trust=trust,
-                force=True,
+            grouped.setdefault((entry.source_url, entry.ref), []).append(entry)
+
+        changed = False
+        for (source_url, ref), entries in grouped.items():
+            validated = validate_source_url(
+                source_url, trusted_patterns=self.trusted_sources, trust=trust
             )
-            if updated.tree_sha256 == entry.tree_sha256 and updated.commit == entry.commit:
-                results.append((skill_name, f"up-to-date ({updated.commit[:12]})"))
-            else:
-                results.append(
-                    (skill_name, f"updated {entry.commit[:12]} -> {updated.commit[:12]}")
-                )
-        return results
+            with tempfile.TemporaryDirectory(prefix="skill-lookup-update-") as temp_root:
+                stage_root = Path(temp_root)
+                local_path = Path(validated)
+                if local_path.exists() and not _is_git_repo_dir(local_path):
+                    checkout_dir = local_path
+                    commit = "local"
+                    resolved_ref = "local"
+                else:
+                    fetched = fetch_git_source(
+                        validated,
+                        stage_root / "repo",
+                        ref=None if ref == "local" else ref,
+                    )
+                    checkout_dir = fetched.checkout_dir
+                    commit = fetched.commit
+                    resolved_ref = fetched.ref
+
+                for entry in entries:
+                    updated, _ = self._install_from_checkout(
+                        checkout_dir,
+                        source_url=validated,
+                        commit=commit,
+                        resolved_ref=resolved_ref,
+                        skill_path=None if entry.skill_path == "." else entry.skill_path,
+                        name=entry.name,
+                        pin=entry.pinned,
+                        allow_scripts=allow_scripts or entry.has_scripts,
+                        trust=trust,
+                        force=True,
+                        existing=entry,
+                        stage_root=stage_root,
+                    )
+                    lockfile.skills[entry.name] = updated
+                    changed = True
+                    if updated.tree_sha256 == entry.tree_sha256 and updated.commit == entry.commit:
+                        outcomes[entry.name] = f"up-to-date ({updated.commit[:12]})"
+                    else:
+                        outcomes[entry.name] = (
+                            f"updated {entry.commit[:12]} -> {updated.commit[:12]}"
+                        )
+
+        if changed:
+            self.lockfile_store.save(lockfile)
+        return [(skill_name, outcomes[skill_name]) for skill_name in targets]
 
     def pin(self, name: str, *, ref: str | None = None, unpin: bool = False) -> LockedSkill:
         lockfile = self.lockfile_store.load()
@@ -306,42 +395,43 @@ class SkillManager:
         lockfile = self.lockfile_store.load()
         return [lockfile.skills[name] for name in sorted(lockfile.skills)]
 
+    def _verify_one(self, entry: LockedSkill) -> VerificationResult:
+        target = self.store / entry.name
+        if not target.is_dir():
+            return VerificationResult(
+                entry.name,
+                False,
+                "missing-directory",
+                missing=tuple(sorted(entry.files)),
+            )
+        current_tree, current_files = hash_skill_tree(target)
+        if current_tree == entry.tree_sha256:
+            return VerificationResult(entry.name, True, "ok")
+        expected_keys = set(entry.files)
+        actual_keys = set(current_files)
+        missing = tuple(sorted(expected_keys - actual_keys))
+        extra = tuple(sorted(actual_keys - expected_keys))
+        modified = tuple(
+            sorted(k for k in expected_keys & actual_keys if entry.files[k] != current_files[k])
+        )
+        return VerificationResult(
+            entry.name, False, "tampered", modified=modified, missing=missing, extra=extra
+        )
+
     def verify(self, names: Sequence[str] = ()) -> list[VerificationResult]:
         lockfile = self.lockfile_store.load()
         targets = list(names) if names else sorted(lockfile.skills)
-        results: list[VerificationResult] = []
+        entries: list[LockedSkill] = []
         for skill_name in targets:
             entry = lockfile.skills.get(skill_name)
             if entry is None:
                 raise ValueError(f"Managed skill not found in lockfile: {skill_name}")
-            target = self.store / skill_name
-            if not target.is_dir():
-                results.append(
-                    VerificationResult(
-                        skill_name,
-                        False,
-                        "missing-directory",
-                        missing=tuple(sorted(entry.files)),
-                    )
-                )
-                continue
-            current_tree, current_files = hash_skill_tree(target)
-            if current_tree == entry.tree_sha256:
-                results.append(VerificationResult(skill_name, True, "ok"))
-                continue
-            expected_keys = set(entry.files)
-            actual_keys = set(current_files)
-            missing = tuple(sorted(expected_keys - actual_keys))
-            extra = tuple(sorted(actual_keys - expected_keys))
-            modified = tuple(
-                sorted(k for k in expected_keys & actual_keys if entry.files[k] != current_files[k])
-            )
-            results.append(
-                VerificationResult(
-                    skill_name, False, "tampered", modified=modified, missing=missing, extra=extra
-                )
-            )
-        return results
+            entries.append(entry)
+        if len(entries) <= 1:
+            return [self._verify_one(entry) for entry in entries]
+        workers = min(8, os.cpu_count() or 4, len(entries))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(self._verify_one, entries))
 
     def search_source(
         self, source: str, query: str = "", *, ref: str | None = None, trust: bool = False
