@@ -98,7 +98,9 @@ class AsyncSkillLookup:
 
         return await self._run(discover)
 
-    async def read(self, *names: str, section: str | None = None) -> list[Reading]:
+    async def read(
+        self, *names: str, section: str | None = None, toc: bool = False
+    ) -> list[Reading]:
         """Resolve and deduplicate the bundle before launching an ordered batch of reads."""
         if not names:
             raise InvalidRequest("provide a skill name or Markdown path")
@@ -120,7 +122,7 @@ class AsyncSkillLookup:
                     tasks.create_task(consume())
         except* (OSError, ValueError) as errors:
             raise errors.exceptions[0] from None
-        return await self._run(reader.finish, [loaded[path] for path in paths], section)
+        return await self._run(reader.finish, [loaded[path] for path in paths], section, toc=toc)
 
     async def search(self, query: str, *names: str) -> SearchResult:
         if not names:

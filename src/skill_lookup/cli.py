@@ -181,6 +181,9 @@ async def lookup(
     section: Annotated[
         str | None, typer.Option(help="Read an exact ATX heading and its subsections")
     ] = None,
+    toc: Annotated[
+        bool, typer.Option("--toc", help="Show only Markdown headings to save tokens")
+    ] = False,
     status: Annotated[bool, typer.Option("--status", help="Report cache usage on stderr")] = False,
     version: Annotated[bool, typer.Option("--version", help="Show the installed version")] = False,
 ) -> None:
@@ -189,8 +192,8 @@ async def lookup(
         print(f"skill-lookup {__version__}")
         return
     find = find or None
-    if sum(value is not None for value in (find, search, section)) > 1:
-        raise typer.BadParameter("choose only one of --find, --search and --section")
+    if sum(value is not None for value in (find, search, section)) + int(toc) > 1:
+        raise typer.BadParameter("choose only one of --find, --search, --section and --toc")
     if compact and find is None and search is None:
         raise typer.BadParameter("--compact requires --find or --search")
     if limit is not None and find is None:
@@ -224,7 +227,7 @@ async def lookup(
             print(renderer.passage(passage, result.terms))
         return
 
-    for reading in await client.read(*(paths or ()), section=section):
+    for reading in await client.read(*(paths or ()), section=section, toc=toc):
         if status:
             print(reading.status, reading.name, file=sys.stderr)
         # Windows text output already translates LF to CRLF.
@@ -314,13 +317,20 @@ def verify_skills(
     names: Annotated[
         list[str] | None, typer.Argument(help="Skills to verify (default: all)")
     ] = None,
+    compact: Annotated[
+        bool,
+        typer.Option("--compact", help="Print a 1-line summary when healthy and only failures"),
+    ] = False,
 ) -> None:
     """Verify installed skills against recorded SHA-256 digests."""
     results = _manager().verify(names or ())
     failed = False
+    passed = 0
     for item in results:
         if item.ok:
-            print(f"{item.name}\tok")
+            passed += 1
+            if not compact:
+                print(f"{item.name}\tok")
         else:
             failed = True
             details = []
@@ -332,6 +342,8 @@ def verify_skills(
                 details.append(f"extra={','.join(item.extra)}")
             suffix = f"\t{' '.join(details)}" if details else ""
             print(f"{item.name}\t{item.status}{suffix}")
+    if compact:
+        print(f"{passed}/{len(results)} ok")
     if failed:
         raise typer.Exit(1)
 
@@ -355,11 +367,18 @@ def search_remote_skills(
     source: Annotated[str, typer.Argument(help="Git URL or local path to inspect")],
     query: Annotated[str, typer.Argument(help="Optional search terms")] = "",
     ref: Annotated[str | None, typer.Option("--ref", help="Git branch, tag or commit SHA")] = None,
+    limit: Annotated[int, typer.Option("--limit", min=1, help="Maximum results to display")] = 20,
+    compact: Annotated[
+        bool, typer.Option("--compact", help="Truncate descriptions to save tokens")
+    ] = False,
     trust: Annotated[bool, typer.Option("--trust", help="Allow untrusted sources")] = False,
 ) -> None:
     """Inspect skills available in a remote Git repository or local directory."""
-    for item in _manager().search_source(source, query, ref=ref, trust=trust):
-        print(f"{item.name}\t{item.skill_path}\t{item.description}")
+    for item in _manager().search_source(source, query, ref=ref, trust=trust)[:limit]:
+        desc = item.description
+        if compact and len(desc) > 80:
+            desc = desc[:77].rstrip() + "..."
+        print(f"{item.name}\t{item.skill_path}\t{desc}")
 
 
 @manage_app.command("migrate")

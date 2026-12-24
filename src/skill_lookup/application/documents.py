@@ -49,14 +49,20 @@ class DocumentReader:
             document = cached if cached is not None else handle.read()
             return LoadedDocument(name, handle.source, document, cached is not None)
 
-    def finish(self, loaded: Sequence[LoadedDocument], section: str | None = None) -> list[Reading]:
+    def finish(
+        self, loaded: Sequence[LoadedDocument], section: str | None = None, *, toc: bool = False
+    ) -> list[Reading]:
         changes = {item.source: item.document for item in loaded if not item.cached}
         refreshed = bool(changes) and self.cache.save_documents(changes)
         return [
             Reading(
                 item.name,
                 "hit" if item.cached else "refreshed" if refreshed else "source",
-                item.document.section(section) if section else item.document.text,
+                item.document.toc()
+                if toc
+                else item.document.section(section)
+                if section
+                else item.document.text,
             )
             for item in loaded
         ]

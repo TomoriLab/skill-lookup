@@ -13,6 +13,10 @@ class Passage:
     body: str
 
 
+_FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
+
+
 @dataclass(frozen=True, slots=True)
 class Markdown:
     text: str
@@ -21,7 +25,7 @@ class Markdown:
     def _headings(lines: list[str]) -> Iterator[tuple[int, int, str]]:
         fence = ""
         for index, line in enumerate(lines):
-            marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+            marker = _FENCE_RE.match(line)
             if marker:
                 token = marker[1]
                 if not fence:
@@ -29,9 +33,14 @@ class Markdown:
                 elif token.startswith(fence) and not line.strip()[len(token) :]:
                     fence = ""
                 continue
-            match = re.match(r"^(#{1,6})\s+(.+?)\s*$", line)
+            match = _HEADING_RE.match(line)
             if match and not fence:
                 yield index, len(match[1]), match[2]
+
+    def toc(self) -> str:
+        lines = self.text.removeprefix("\ufeff").splitlines()
+        entries = [f"{'#' * depth} {title}" for _, depth, title in self._headings(lines)]
+        return ("\n".join(entries) + "\n") if entries else ""
 
     def section(self, heading: str) -> str:
         lines = self.text.removeprefix("\ufeff").splitlines(keepends=True)
