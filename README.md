@@ -6,7 +6,7 @@
 
 ## Install
 
-Version 0.2.1 requires Python 3.15 or later. Both standard and [free-threaded CPython](https://docs.python.org/3.15/howto/free-threading-python.html) are supported. Install the [PyPI package](https://pypi.org/project/skill-lookup/) with [uv](https://docs.astral.sh/uv/).
+Version 0.2.3 requires Python 3.15 or later. Both standard and [free-threaded CPython](https://docs.python.org/3.15/howto/free-threading-python.html) are supported. Install the [PyPI package](https://pypi.org/project/skill-lookup/) with [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv tool install --python 3.15 skill-lookup
@@ -15,7 +15,7 @@ skill-lookup --help
 
 To install with pip inside a virtual environment, run `python -m pip install skill-lookup`.
 
-**Version 0.2.1** adds `--find`, `--compact`, `--limit`, `--version`, the async API and the optional `humanize-korean` integration. If PyPI still offers 0.2.0, use Git to install the current `main` branch.
+**Version 0.2.3** adds `--json` output for `--find` and `--search`, built-in `pi` and `choco-pi` agent profiles, and a unified `skill-lookup -h` that lists lookup options and management commands together. Earlier releases added `--find`, `--compact`, `--limit`, `--version`, the async API and the optional `humanize-korean` integration.
 
 ```sh
 uv tool install --python 3.15 --force git+https://github.com/TomoriLab/skill-lookup.git@main
@@ -111,7 +111,7 @@ Exact recall returns the key, result and evidence. Search returns up to three cu
 
 ## Use on-demand discovery in Codex
 
-If you see `Exceeded skills context budget`, confirm that `skill-lookup --version` reports 0.2.1 or later and try the search examples first. Add the following guidance to `~/.codex/AGENTS.md`.
+If you see `Exceeded skills context budget`, confirm that `skill-lookup --version` reports 0.2.3 or later and try the search examples first. Add the following guidance to `~/.codex/AGENTS.md`.
 
 ```markdown
 Use `skill-lookup --compact --find "keywords"` for unfamiliar skills. Read selected paths from the first column.
