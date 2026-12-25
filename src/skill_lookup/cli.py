@@ -48,7 +48,7 @@ lazy from skill_lookup.application.manager import SecurityBlockError, SkillManag
 lazy from skill_lookup.domain.memory import Dependencies
 lazy from skill_lookup.presentation import Renderer
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 
 
 def _application() -> typer.Typer:
