@@ -16,9 +16,14 @@ on:
       - "pyproject.toml"
       - "uv.lock"
       - ".github/workflows/docs.yml"
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -33,8 +38,37 @@ jobs:
         run: uv run --locked --group docs sphinx-build -W -b html docs docs/_build/site/en
       - name: Build Korean HTML docs
         run: uv run --locked --group docs sphinx-build -W -b html -D language=ko docs docs/_build/site/ko
-      - uses: actions/upload-artifact@v4
+      - name: Prepare GitHub Pages root files
+        run: |
+          touch docs/_build/site/.nojekyll
+          printf '%s\n' 'skill-lookup.tomori.dev' > docs/_build/site/CNAME
+          cat <<'EOF' > docs/_build/site/index.html
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta http-equiv="refresh" content="0; url=./en/index.html">
+            <title>skill-lookup Documentation</title>
+          </head>
+          <body>
+            <p>Redirecting to <a href="./en/index.html">English</a> (<a href="./ko/index_ko.html">한국어</a>)...</p>
+          </body>
+          </html>
+          EOF
+      - uses: actions/upload-pages-artifact@v3
         with:
-          name: docs-html
           path: docs/_build/site
-          if-no-files-found: error
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
