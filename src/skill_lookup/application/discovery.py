@@ -63,7 +63,13 @@ class Discovery:
             live.append(skill)
         if changed:
             self.cache.save_metadata(changed)
+        indexed = [
+            (skill, skill.name.casefold(), f"{skill.name} {skill.description}".casefold())
+            for skill in live
+        ]
         return [
-            DiscoveryReport(query.select(live, limit), len(live), len(live) - len(changed))
+            DiscoveryReport(
+                query.select_indexed(indexed, limit), len(live), len(live) - len(changed)
+            )
             for query in queries
         ]

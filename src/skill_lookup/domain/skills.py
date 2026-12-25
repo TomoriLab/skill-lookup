@@ -53,6 +53,9 @@ class Skill(NamedTuple):
         return cls(str(path), scalar("name") or fallback, scalar("description"))
 
 
+_WORD_SPLIT_RE = re.compile(r"[-_/ ]+")
+
+
 class SkillQuery:
     def __init__(self, text: str) -> None:
         self.terms = tuple(text.casefold().split())
@@ -61,22 +64,38 @@ class SkillQuery:
         self.phrase = " ".join(self.terms)
 
     def matches(self, skill: Skill) -> bool:
-        text = skill.name.casefold() + " " + skill.description.casefold()
+        text = f"{skill.name} {skill.description}".casefold()
         return all(term in text for term in self.terms)
 
-    def _rank(self, skill: Skill) -> tuple[bool, bool, int, bool, int, str]:
-        title = skill.name.casefold()
-        words = tuple(re.split(r"[-_/ ]+", title))
+    def _rank_title(self, title: str) -> tuple[bool, bool, int, bool, int, str]:
+        words = tuple(_WORD_SPLIT_RE.split(title))
+        word_set = frozenset(words)
         return (
             title != self.phrase,
             words != self.terms,
-            -sum(term in words for term in self.terms),
+            -sum(term in word_set for term in self.terms),
             not title.startswith(self.phrase),
             -sum(term in title for term in self.terms),
             title,
         )
 
+    def _rank(self, skill: Skill) -> tuple[bool, bool, int, bool, int, str]:
+        return self._rank_title(skill.name.casefold())
+
     def select(self, skills: Iterable[Skill], limit: int = 5) -> list[Skill]:
         if limit < 1:
             raise ValueError("--limit must be positive")
         return nsmallest(limit, filter(self.matches, skills), key=self._rank)
+
+    def select_indexed(
+        self, indexed: Iterable[tuple[Skill, str, str]], limit: int = 5
+    ) -> list[Skill]:
+        """Rank against pre-casefolded (skill, title_lower, text_lower) tuples."""
+        if limit < 1:
+            raise ValueError("--limit must be positive")
+        terms = self.terms
+        matched = [item for item in indexed if all(term in item[2] for term in terms)]
+        return [
+            item[0]
+            for item in nsmallest(limit, matched, key=lambda item: self._rank_title(item[1]))
+        ]

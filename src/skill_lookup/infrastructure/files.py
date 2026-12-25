@@ -173,8 +173,7 @@ class SkillFiles:
                                 and entry.is_file()
                                 and path not in versions
                             ):
-                                # Use the same stat API on cache hits and misses, including on Windows.
-                                versions[path] = signature(os.stat(path))
+                                versions[path] = signature(entry.stat(follow_symlinks=True))
                         except OSError:
                             continue
                 pending.extend(sorted(children, reverse=True))
