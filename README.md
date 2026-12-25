@@ -83,7 +83,7 @@ skill-lookup bootstrap install --target all
 skill-lookup bootstrap status --target all
 ```
 
-Agent skill directories are resolved from configurable profiles (`~/.local/share/skill-lookup/profiles.json`; see [examples/profiles.json](examples/profiles.json)). Use `bootstrap` to install and maintain `skill-lookup/SKILL.md` as the sole auto-discovered meta-skill across agents.
+Agent skill directories are resolved from configurable profiles (`~/.local/share/skill-lookup/profiles.json`; see [examples/profiles.json](examples/profiles.json)). Built-in profiles cover `agents`, `gemini`, `claude`, `codex`, `pi` (`$PI_CODING_AGENT_DIR/skills`, default `~/.pi/agent/skills`) and `choco-pi` (`$CHOCO_PI_HOME/agent/skills`, default `~/.choco-pi/agent/skills`), so `load`, `unload`, `active` and `bootstrap` accept `--target pi` or `--target choco-pi`. Use `bootstrap` to install and maintain `skill-lookup/SKILL.md` as the sole auto-discovered meta-skill across agents.
 
 See [docs/api.md](docs/api.md) ([한국어](docs/api.ko.md)) for the full Python API reference.
 

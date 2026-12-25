@@ -25,7 +25,7 @@ from skill_lookup.infrastructure.profiles import ProfileStore
 lazy from skill_lookup.infrastructure.git import fetch_git_source
 
 type VerificationStatus = Literal["ok", "missing-directory", "tampered"]
-type TargetScope = Literal["agents", "gemini", "claude", "codex", "all"]
+type TargetScope = Literal["agents", "gemini", "claude", "codex", "pi", "choco-pi", "all"]
 type BootstrapState = Literal["up-to-date", "outdated", "missing"]
 
 

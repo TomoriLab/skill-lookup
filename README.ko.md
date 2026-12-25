@@ -93,7 +93,7 @@ skill-lookup bootstrap install --target all
 skill-lookup bootstrap status --target all
 ```
 
-에이전트별 스킬 디렉터리는 하드코딩 대신 프로파일 설정(`~/.local/share/skill-lookup/profiles.json`, 예제: [examples/profiles.json](examples/profiles.json))에서 동적으로 해석한다. `bootstrap` 명령으로 각 에이전트에 유일한 영어 `skill-lookup/SKILL.md` 메타 스킬을 설치·업데이트·점검할 수 있다.
+에이전트별 스킬 디렉터리는 하드코딩 대신 프로파일 설정(`~/.local/share/skill-lookup/profiles.json`, 예제: [examples/profiles.json](examples/profiles.json))에서 동적으로 해석한다. 내장 프로파일에는 `agents`, `gemini`, `claude`, `codex`뿐 아니라 `pi`(`$PI_CODING_AGENT_DIR/skills`, 기본값 `~/.pi/agent/skills`)와 `choco-pi`(`$CHOCO_PI_HOME/agent/skills`, 기본값 `~/.choco-pi/agent/skills`)가 포함되어, `load`, `unload`, `active`, `bootstrap`에 `--target pi`나 `--target choco-pi`를 쓸 수 있다. `bootstrap` 명령으로 각 에이전트에 유일한 영어 `skill-lookup/SKILL.md` 메타 스킬을 설치·업데이트·점검할 수 있다.
 
 전체 Python API 문서는 [docs/api.ko.md](docs/api.ko.md) ([English](docs/api.md))에서 확인할 수 있다.
 

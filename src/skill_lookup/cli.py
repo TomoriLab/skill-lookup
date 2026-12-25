@@ -41,6 +41,7 @@ lazy import json
 lazy import sqlite3
 
 import typer
+from typer._click.core import Context
 from typer.main import get_command
 
 lazy from skill_lookup.api import AsyncSkillLookup, InvalidRequest
@@ -449,7 +450,10 @@ def migrate_environment(
 def load_skills_cmd(
     names: Annotated[list[str], typer.Argument(help="Skill names to load into active directory")],
     target: Annotated[
-        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+        str,
+        typer.Option(
+            "--target", help="Target directory: agents, gemini, claude, codex, pi, choco-pi, all"
+        ),
     ] = "agents",
     no_verify: Annotated[
         bool, typer.Option("--no-verify", help="Skip SHA-256 verification before loading")
@@ -465,7 +469,10 @@ def unload_skills_cmd(
     names: Annotated[list[str] | None, typer.Argument(help="Skill names to unload")] = None,
     unload_all: Annotated[bool, typer.Option("--all", help="Unload all active skills")] = False,
     target: Annotated[
-        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+        str,
+        typer.Option(
+            "--target", help="Target directory: agents, gemini, claude, codex, pi, choco-pi, all"
+        ),
     ] = "all",
 ) -> None:
     """Unload (deactivate) skills when no longer needed."""
@@ -479,7 +486,10 @@ def unload_skills_cmd(
 @manage_app.command("active")
 def active_skills_cmd(
     target: Annotated[
-        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+        str,
+        typer.Option(
+            "--target", help="Target directory: agents, gemini, claude, codex, pi, choco-pi, all"
+        ),
     ] = "all",
 ) -> None:
     """List currently loaded (active) skills."""
@@ -544,7 +554,10 @@ def bootstrap_meta_skill(
         str, typer.Argument(help="Action: install, update, status, or remove")
     ] = "status",
     target: Annotated[
-        str, typer.Option("--target", help="Target directory: agents, gemini, claude, codex, all")
+        str,
+        typer.Option(
+            "--target", help="Target directory: agents, gemini, claude, codex, pi, choco-pi, all"
+        ),
     ] = "all",
 ) -> None:
     """Install, update, inspect or remove the sole skill-lookup meta-skill for agents."""
@@ -594,8 +607,18 @@ def manage_profiles(
         )
 
 
+def _print_combined_help() -> None:
+    """Print lookup options and management commands in one help screen."""
+    for application in (app, manage_app):
+        command = get_command(application)
+        print(command.get_help(Context(command, info_name="skill-lookup")))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args in (["-h"], ["--help"]):
+        _print_combined_help()
+        return 0
     if args and args[0] in {"remember", "recall"}:
         command = memory_app
     elif args and args[0] in _MANAGE_COMMANDS:

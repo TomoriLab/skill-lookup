@@ -198,15 +198,25 @@ class SkillManagementTests(TestCase):
         (gemini_skills / "legacy-tool").symlink_to(legacy_skill)
         (claude_skills / "legacy-tool").symlink_to(legacy_skill)
 
-        # Dry run makes no changes
-        preview = self.manager.migrate(home=fake_home, dry_run=True)
-        self.assertTrue(preview.dry_run)
-        self.assertEqual(preview.moved, ("legacy-tool",))
-        self.assertEqual(len(preview.removed_symlinks), 2)
-        self.assertTrue(legacy_skill.exists())
+        # Agent-home environment variables would resolve profiles outside fake_home.
+        import os
+        from unittest.mock import patch
 
-        # Real migration
-        report = self.manager.migrate(home=fake_home)
+        cleared = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"CODEX_HOME", "PI_CODING_AGENT_DIR", "CHOCO_PI_HOME"}
+        }
+        with patch.dict(os.environ, cleared, clear=True):
+            # Dry run makes no changes
+            preview = self.manager.migrate(home=fake_home, dry_run=True)
+            self.assertTrue(preview.dry_run)
+            self.assertEqual(preview.moved, ("legacy-tool",))
+            self.assertEqual(len(preview.removed_symlinks), 2)
+            self.assertTrue(legacy_skill.exists())
+
+            # Real migration
+            report = self.manager.migrate(home=fake_home)
         self.assertEqual(report.moved, ("legacy-tool",))
         self.assertEqual(report.imported_lock, ("legacy-tool",))
         self.assertEqual(len(report.removed_symlinks), 2)
@@ -326,6 +336,90 @@ class SkillManagementTests(TestCase):
         self.assertEqual(removed[0][1], "removed")
         after = self.manager.bootstrap_status("0.3.0", target="gemini", home=fake_home)
         self.assertEqual(after[0].state, "missing")
+
+    def test_default_profiles_resolve_pi_and_choco_pi_with_env_fallbacks(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        from skill_lookup.domain.profiles import ProfileRegistry
+
+        home = self.root / "pi-home"
+        cleared = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"CODEX_HOME", "PI_CODING_AGENT_DIR", "CHOCO_PI_HOME"}
+        }
+        with patch.dict(os.environ, cleared, clear=True):
+            registry = ProfileRegistry.defaults()
+            self.assertEqual(
+                registry.resolve_dirs("pi", home=home), (home / ".pi" / "agent" / "skills",)
+            )
+            self.assertEqual(
+                registry.resolve_dirs("choco-pi", home=home),
+                (home / ".choco-pi" / "agent" / "skills",),
+            )
+            self.assertEqual(
+                registry.resolve_dirs("codex", home=home), (home / ".codex" / "skills",)
+            )
+        with patch.dict(
+            os.environ,
+            {
+                "PI_CODING_AGENT_DIR": str(home / "custom-pi"),
+                "CHOCO_PI_HOME": str(home / "custom-choco"),
+            },
+        ):
+            registry = ProfileRegistry.defaults()
+            self.assertEqual(
+                registry.resolve_dirs("pi", home=home), (home / "custom-pi" / "skills",)
+            )
+            self.assertEqual(
+                registry.resolve_dirs("choco-pi", home=home),
+                (home / "custom-choco" / "agent" / "skills",),
+            )
+
+    def test_pi_and_choco_pi_targets_load_unload_active_and_bootstrap(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        fake_home = self.root / "pi-target-home"
+        skill_dir = self.store / "pi-skill"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: pi-skill\ndescription: test\n---\nbody\n", encoding="utf-8"
+        )
+        cleared = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"PI_CODING_AGENT_DIR", "CHOCO_PI_HOME"}
+        }
+        with patch.dict(os.environ, cleared, clear=True):
+            self.assertEqual(
+                self.manager.load_skills(["pi-skill"], target="pi", home=fake_home),
+                ["pi-skill"],
+            )
+            self.assertTrue((fake_home / ".pi" / "agent" / "skills" / "pi-skill").is_symlink())
+            self.assertEqual(
+                self.manager.load_skills(["pi-skill"], target="choco-pi", home=fake_home),
+                ["pi-skill"],
+            )
+            self.assertTrue(
+                (fake_home / ".choco-pi" / "agent" / "skills" / "pi-skill").is_symlink()
+            )
+            active = self.manager.active_skills(target="all", home=fake_home)
+            self.assertEqual(sorted(name for name, _ in active), ["pi-skill", "pi-skill"])
+            self.assertEqual(
+                self.manager.unload_skills(["pi-skill"], target="pi", home=fake_home),
+                ["pi-skill"],
+            )
+            self.assertFalse((fake_home / ".pi" / "agent" / "skills" / "pi-skill").exists())
+            self.assertTrue((fake_home / ".choco-pi" / "agent" / "skills" / "pi-skill").exists())
+            installed = self.manager.bootstrap_install("0.2.3", target="choco-pi", home=fake_home)
+            self.assertEqual(installed[0][1], "installed")
+            self.assertTrue(
+                (
+                    fake_home / ".choco-pi" / "agent" / "skills" / "skill-lookup" / "SKILL.md"
+                ).is_file()
+            )
 
     def test_custom_agent_profile_add_bootstrap_load_and_remove(self) -> None:
         fake_home = self.root / "profile-home"

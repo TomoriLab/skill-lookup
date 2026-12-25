@@ -21,6 +21,16 @@
       "skills_dir": "$CODEX_HOME/skills",
       "enabled": true
     },
+    "pi": {
+      "name": "pi",
+      "skills_dir": "$PI_CODING_AGENT_DIR/skills",
+      "enabled": true
+    },
+    "choco-pi": {
+      "name": "choco-pi",
+      "skills_dir": "$CHOCO_PI_HOME/agent/skills",
+      "enabled": true
+    },
     "cursor": {
       "name": "cursor",
       "skills_dir": "~/.cursor/skills",

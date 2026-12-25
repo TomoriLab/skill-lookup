@@ -59,6 +59,18 @@ class LookupCLI(unittest.TestCase):
         self.assertEqual(self.lookup("--", "recall").stdout, "literal\n")
         self.assertEqual(self.lookup("--status", "recall").stderr, "hit recall\n")
 
+    def test_top_level_help_lists_lookup_options_and_management_commands(self) -> None:
+        for option in ("-h", "--help"):
+            with self.subTest(option=option):
+                output = self.lookup(option)
+                self.assertIn("--find", output.stdout)
+                self.assertIn("--search", output.stdout)
+                self.assertIn("Commands:", output.stdout)
+                for command in ("install", "load", "bootstrap", "profile"):
+                    self.assertIn(command, output.stdout)
+                self.assertEqual(output.returncode, 0)
+        self.assertIn("--target", self.lookup("load", "-h").stdout)
+
     def test_usage_errors_have_no_data_or_traceback(self) -> None:
         for args in (
             ("--compact", "cc"),
