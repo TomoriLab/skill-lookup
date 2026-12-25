@@ -299,6 +299,60 @@ class LookupCLI(unittest.TestCase):
         invalid = self.lookup("--find", "a", "--find", " ", check=False)
         self.assertEqual((invalid.returncode, invalid.stdout), (2, ""))
 
+    def test_find_json_emits_full_descriptions_and_deduplicates_across_queries(self) -> None:
+        import json
+
+        alpha = self.document(
+            self.skills / "alpha/SKILL.md",
+            "---\nname: alpha\ndescription: Alpha tools for linkers\n---\nbody\n",
+        )
+        self.document(
+            self.skills / "beta/SKILL.md",
+            "---\nname: beta\ndescription: Beta linker support\n---\n",
+        )
+        result = self.lookup("--json", "--find", "linker", "--find", "alpha", "--limit", "1")
+        payload = json.loads(result.stdout)
+        self.assertEqual([entry["query"] for entry in payload], ["linker", "alpha"])
+        first = payload[0]["skills"]
+        self.assertEqual(len(first), 1)
+        self.assertEqual(first[0]["name"], "alpha")
+        self.assertEqual(first[0]["path"], str(alpha.resolve()))
+        self.assertEqual(first[0]["description"], "Alpha tools for linkers")
+        self.assertEqual(payload[1]["skills"], [])
+        self.assertEqual(
+            json.loads(self.lookup("--json", "--find", "missing").stdout),
+            [{"query": "missing", "skills": []}],
+        )
+
+    def test_search_json_emits_terms_and_passage_bodies(self) -> None:
+        import json
+
+        self.require_trigram()
+        path = self.document(
+            self.skills / "notes/SKILL.md", "# Guide\n## Flags\nRUNPATH controls lookup.\n"
+        )
+        result = self.lookup("--json", "--search", "RUNPATH", "notes")
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["terms"], ["runpath"])
+        self.assertEqual(len(payload["passages"]), 1)
+        passage = payload["passages"][0]
+        self.assertEqual(passage["path"], str(path.resolve()))
+        self.assertEqual(passage["heading"], "Flags")
+        self.assertIn("RUNPATH controls lookup.", passage["text"])
+
+    def test_json_requires_find_or_search_and_rejects_compact(self) -> None:
+        self.document(self.skills / "example/SKILL.md", "# Example\nbody\n")
+        for args in (
+            ("--json", "example"),
+            ("--json", "--compact", "--find", "example"),
+            ("--json", "--section", "Example", "example"),
+            ("--json", "--toc", "example"),
+        ):
+            with self.subTest(args=args):
+                result = self.lookup(*args, check=False)
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertTrue(result.stderr)
+
     def test_find_keeps_tie_order_and_casefolded_matches_across_cache_states(self) -> None:
         paths = [
             self.document(

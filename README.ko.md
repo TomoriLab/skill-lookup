@@ -45,6 +45,8 @@ skill-lookup --find "build" .agents/skills
 
 `--find`를 여러 번 지정하면 스킬 목록을 한 번만 훑고 각 검색어에 `--limit`을 적용한다. 검색어를 입력한 순서대로 결과를 보여 주며 같은 파일은 한 번만 출력한다.
 
+`--find`나 `--search`에 `--json`을 붙이면 탭 구분 행 대신 기계 판독용 JSON을 출력한다. `--find`는 검색어마다 `query`와 `skills`(`name`, `path`, 전체 `description` 포함)를 담은 객체를 내며, 여러 검색어에 걸친 중복 제거도 유지한다. `--search`는 `terms`와 `passages`(`path`, `heading`, 전체 `text` 포함)를 출력한다. `--json`은 `--compact`와 함께 쓸 수 없다.
+
 ## 스킬 읽기
 
 스킬 이름과 Markdown 경로를 함께 넘기면 지정한 순서대로 읽고 같은 파일은 한 번만 출력한다. 스킬은 `~/.codex/skills`에서 먼저 찾고 `~/.agents/skills`에서 다시 찾는다. `CODEX_HOME`을 지정한 환경에서는 첫 경로가 `$CODEX_HOME/skills`다.
