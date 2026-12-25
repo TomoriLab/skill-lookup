@@ -9,7 +9,7 @@ sys.path.insert(0, str(ROOT / "src"))
 project = "skill-lookup"
 author = "Euiseo Cha (Tomori Lab)"
 copyright = "2026, Euiseo Cha (Tomori Lab)"
-release = "0.2.2"
+release = "0.2.3"
 
 extensions = [
     "myst_parser",

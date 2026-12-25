@@ -6,7 +6,7 @@
 
 ## 설치
 
-0.2.1부터 Python 3.15 이상이 필요하다. 일반 CPython과 [프리스레딩 빌드](https://docs.python.org/3.15/howto/free-threading-python.html)를 모두 지원한다. [uv](https://docs.astral.sh/uv/)로 [PyPI 패키지](https://pypi.org/project/skill-lookup/)를 설치한다.
+0.2.3부터 Python 3.15 이상이 필요하다. 일반 CPython과 [프리스레딩 빌드](https://docs.python.org/3.15/howto/free-threading-python.html)를 모두 지원한다. [uv](https://docs.astral.sh/uv/)로 [PyPI 패키지](https://pypi.org/project/skill-lookup/)를 설치한다.
 
 ```sh
 uv tool install --python 3.15 skill-lookup
@@ -15,7 +15,7 @@ skill-lookup --help
 
 가상환경에서 pip를 쓴다면 `python -m pip install skill-lookup`으로 설치한다.
 
-**0.2.1**에서 `--find`, `--compact`, `--limit`, `--version`과 비동기 API를 추가했다. `ko-writing`은 설치된 `humanize-korean`도 함께 읽는다. PyPI에 0.2.0만 올라와 있다면 Git으로 `main` 브랜치를 설치한다.
+**0.2.3**에서 `--find`와 `--search`에 `--json` 출력을, 내장 `pi`·`choco-pi` 에이전트 프로파일을, 조회 옵션과 관리 명령을 함께 보여 주는 통합 `skill-lookup -h`를 추가했다. 이전 버전에서는 `--find`, `--compact`, `--limit`, `--version`과 비동기 API를 추가했다. `ko-writing`은 설치된 `humanize-korean`도 함께 읽는다.
 
 ```sh
 uv tool install --python 3.15 --force git+https://github.com/TomoriLab/skill-lookup.git@main
@@ -122,7 +122,7 @@ skill-lookup recall --search 'ImportedProtocolProbe'
 
 ## Codex에서 필요할 때만 스킬 찾기
 
-스킬이 많아 `Exceeded skills context budget` 경고가 뜨면 `skill-lookup --version`으로 0.2.1 이상인지 확인한다. 위 검색 예시를 실행한 뒤 `~/.codex/AGENTS.md`에 다음 지침을 추가한다.
+스킬이 많아 `Exceeded skills context budget` 경고가 뜨면 `skill-lookup --version`으로 0.2.3 이상인지 확인한다. 위 검색 예시를 실행한 뒤 `~/.codex/AGENTS.md`에 다음 지침을 추가한다.
 
 ```markdown
 스킬 이름을 모르면 `skill-lookup --compact --find "검색어"`로 후보를 찾는다. 첫 열의 경로로 필요한 문서만 읽는다.
