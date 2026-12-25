@@ -1,9 +1,9 @@
 """Atomic JSON lockfile persistence for managed skills."""
 
 import os
-from pathlib import Path
 lazy import json
 lazy import tempfile
+lazy from pathlib import Path
 
 from skill_lookup.domain.lockfile import Lockfile
 

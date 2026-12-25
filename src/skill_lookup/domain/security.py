@@ -294,7 +294,7 @@ def hash_and_audit_skill(root: Path) -> tuple[str, frozendict[str, str], AuditRe
                                 Severity.HIGH,
                                 "discovery-hijack",
                                 rel,
-                                "SKILL.md description exceeds 1024 chars or contains override phrasing",
+                                "SKILL.md description exceeds 1024 chars or has override phrasing",
                             )
                         )
                     if len(fm_name) > 64:

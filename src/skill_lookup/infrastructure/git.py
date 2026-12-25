@@ -1,9 +1,9 @@
 """Hardened Git checkout helpers for skill installation and updates."""
 
 import os
-from pathlib import Path
-from typing import NamedTuple
+from typing import Final, NamedTuple
 lazy import subprocess
+lazy from pathlib import Path
 
 
 class FetchedRepo(NamedTuple):
@@ -12,7 +12,7 @@ class FetchedRepo(NamedTuple):
     ref: str
 
 
-_SAFE_GIT_FLAGS = (
+_SAFE_GIT_FLAGS: Final[tuple[str, ...]] = (
     "-c",
     f"core.hooksPath={os.devnull}",
     "-c",

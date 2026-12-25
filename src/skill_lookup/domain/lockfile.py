@@ -1,16 +1,38 @@
 """Lockfile and deterministic content-hashing models for managed skills."""
 
 import os
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Final, TypedDict
 lazy import hashlib
+lazy from collections.abc import Mapping
 
-LOCKFILE_VERSION = 1
+LOCKFILE_VERSION: Final = 1
 
 
-@dataclass(frozen=True)
+class LockedSkillData(TypedDict, total=False):
+    name: str
+    source_url: str
+    skill_path: str
+    ref: str
+    commit: str
+    pinned: bool
+    tree_sha256: str
+    files: dict[str, str]
+    installed_at: str
+    updated_at: str
+    has_scripts: bool
+    capabilities: list[str]
+    allowed_tools: list[str]
+    description_sha256: str
+
+
+class LockfileData(TypedDict):
+    version: int
+    skills: dict[str, LockedSkillData]
+
+
+@dataclass(frozen=True, slots=True)
 class LockedSkill:
     name: str
     source_url: str
@@ -27,7 +49,7 @@ class LockedSkill:
     allowed_tools: tuple[str, ...] = ()
     description_sha256: str = ""
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> LockedSkillData:
         return {
             "name": self.name,
             "source_url": self.source_url,
@@ -46,7 +68,15 @@ class LockedSkill:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> LockedSkill:
+    def from_dict(cls, data: Mapping[str, object]) -> LockedSkill:
+        raw_files = data.get("files")
+        files_map = (
+            {str(k): str(v) for k, v in raw_files.items()} if isinstance(raw_files, Mapping) else {}
+        )
+        raw_caps = data.get("capabilities")
+        caps = tuple(str(c) for c in raw_caps) if isinstance(raw_caps, list | tuple) else ()
+        raw_tools = data.get("allowed_tools")
+        tools = tuple(str(t) for t in raw_tools) if isinstance(raw_tools, list | tuple) else ()
         return cls(
             name=str(data["name"]),
             source_url=str(data["source_url"]),
@@ -55,32 +85,37 @@ class LockedSkill:
             commit=str(data["commit"]),
             pinned=bool(data.get("pinned", False)),
             tree_sha256=str(data["tree_sha256"]),
-            files=frozendict({str(k): str(v) for k, v in dict(data.get("files", {})).items()}),
+            files=frozendict(files_map),
             installed_at=str(data["installed_at"]),
             updated_at=str(data["updated_at"]),
             has_scripts=bool(data.get("has_scripts", False)),
-            capabilities=tuple(str(c) for c in data.get("capabilities", ())),
-            allowed_tools=tuple(str(t) for t in data.get("allowed_tools", ())),
+            capabilities=caps,
+            allowed_tools=tools,
             description_sha256=str(data.get("description_sha256", "")),
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class Lockfile:
     version: int = LOCKFILE_VERSION
     skills: dict[str, LockedSkill] = field(default_factory=dict)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> LockfileData:
         return {
             "version": self.version,
             "skills": {name: skill.to_dict() for name, skill in sorted(self.skills.items())},
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> Lockfile:
-        version = int(data.get("version", LOCKFILE_VERSION))
-        raw_skills = data.get("skills", {})
-        skills = {name: LockedSkill.from_dict(entry) for name, entry in raw_skills.items()}
+    def from_dict(cls, data: Mapping[str, object]) -> Lockfile:
+        raw_version = data.get("version", LOCKFILE_VERSION)
+        version = raw_version if isinstance(raw_version, int) else LOCKFILE_VERSION
+        raw_skills = data.get("skills")
+        skills: dict[str, LockedSkill] = {}
+        if isinstance(raw_skills, Mapping):
+            for name, entry in raw_skills.items():
+                if isinstance(entry, Mapping):
+                    skills[str(name)] = LockedSkill.from_dict(entry)
         return cls(version=version, skills=skills)
 
 

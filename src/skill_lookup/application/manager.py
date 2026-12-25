@@ -1,13 +1,13 @@
 """Skill installation, update, version pinning, verification and remote search."""
 
 import os
-from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 lazy import json
 lazy import shutil
 lazy import tempfile
+lazy from collections.abc import Sequence
 lazy from concurrent.futures import ThreadPoolExecutor
 
 from skill_lookup.domain.lockfile import LockedSkill, hash_skill_tree
@@ -21,6 +21,9 @@ from skill_lookup.domain.skills import Skill, SkillQuery
 from skill_lookup.infrastructure.lockfile import LockfileStore
 lazy from skill_lookup.infrastructure.git import fetch_git_source
 
+type VerificationStatus = Literal["ok", "missing-directory", "tampered"]
+type TargetScope = Literal["agents", "gemini", "claude", "all"]
+
 
 class SecurityBlockError(ValueError):
     """Raised when a skill fails supply-chain security policy checks."""
@@ -33,7 +36,7 @@ class SecurityBlockError(ValueError):
 class VerificationResult(NamedTuple):
     name: str
     ok: bool
-    status: str
+    status: VerificationStatus
     modified: tuple[str, ...] = ()
     missing: tuple[str, ...] = ()
     extra: tuple[str, ...] = ()
@@ -100,7 +103,8 @@ def _locate_skill_dir(checkout_dir: Path, skill_path: str | None) -> tuple[Path,
         raise ValueError("No SKILL.md found in source")
     choices = ", ".join(p.parent.relative_to(checkout_dir).as_posix() for p in found[:5])
     raise ValueError(
-        f"Multiple skills found ({len(found)}). Specify --path (e.g. {choices}) or use 'skill-lookup search'."
+        f"Multiple skills found ({len(found)}). Specify --path (e.g. {choices}) "
+        "or use 'skill-lookup search'."
     )
 
 
@@ -456,10 +460,7 @@ class SkillManager:
                 skills.append(skill)
                 rel_map[skill.location] = skill_md.parent.relative_to(checkout_dir).as_posix()
 
-            if query.strip():
-                selected = SkillQuery(query).select(skills, limit=50)
-            else:
-                selected = skills
+            selected = SkillQuery(query).select(skills, limit=50) if query.strip() else skills
 
             return [
                 RemoteSkill(skill.name, rel_map[skill.location], skill.description)
