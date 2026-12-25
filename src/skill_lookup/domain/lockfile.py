@@ -23,6 +23,9 @@ class LockedSkill:
     installed_at: str
     updated_at: str
     has_scripts: bool = False
+    capabilities: tuple[str, ...] = ()
+    allowed_tools: tuple[str, ...] = ()
+    description_sha256: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -37,6 +40,9 @@ class LockedSkill:
             "installed_at": self.installed_at,
             "updated_at": self.updated_at,
             "has_scripts": self.has_scripts,
+            "capabilities": list(self.capabilities),
+            "allowed_tools": list(self.allowed_tools),
+            "description_sha256": self.description_sha256,
         }
 
     @classmethod
@@ -53,6 +59,9 @@ class LockedSkill:
             installed_at=str(data["installed_at"]),
             updated_at=str(data["updated_at"]),
             has_scripts=bool(data.get("has_scripts", False)),
+            capabilities=tuple(str(c) for c in data.get("capabilities", ())),
+            allowed_tools=tuple(str(t) for t in data.get("allowed_tools", ())),
+            description_sha256=str(data.get("description_sha256", "")),
         )
 
 

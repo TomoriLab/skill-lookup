@@ -14,7 +14,7 @@ class FetchedRepo(NamedTuple):
 
 _SAFE_GIT_FLAGS = (
     "-c",
-    "core.hooksPath=/dev/null",
+    f"core.hooksPath={os.devnull}",
     "-c",
     "core.fsmonitor=false",
     "-c",
@@ -42,7 +42,13 @@ def _run_git(args: list[str], *, cwd: Path | None = None) -> str:
     return completed.stdout.strip()
 
 
-def fetch_git_source(source_url: str, destination: Path, *, ref: str | None = None) -> FetchedRepo:
+def fetch_git_source(
+    source_url: str,
+    destination: Path,
+    *,
+    ref: str | None = None,
+    verify_signature: bool = False,
+) -> FetchedRepo:
     """Clone a repository safely without running hooks or submodules."""
     if ref and ref.startswith("-"):
         raise ValueError(f"Invalid git ref: {ref}")
@@ -61,6 +67,9 @@ def fetch_git_source(source_url: str, destination: Path, *, ref: str | None = No
             _run_git(["checkout", "--detach", ref], cwd=destination)
     else:
         _run_git([*clone_args, "--", source_url, str(destination)])
+
+    if verify_signature:
+        _run_git(["verify-commit", "HEAD"], cwd=destination)
 
     commit = _run_git(["rev-parse", "HEAD"], cwd=destination)
     resolved_ref = ref or _run_git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=destination)

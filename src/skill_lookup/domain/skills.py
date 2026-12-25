@@ -1,7 +1,8 @@
 """Skill metadata and relevance ranking."""
 
+import math
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from heapq import nsmallest
 from pathlib import Path
 from typing import NamedTuple
@@ -88,14 +89,47 @@ class SkillQuery:
         return nsmallest(limit, filter(self.matches, skills), key=self._rank)
 
     def select_indexed(
-        self, indexed: Iterable[tuple[Skill, str, str]], limit: int = 5
+        self,
+        indexed: Sequence[tuple[Skill, str, str]],
+        limit: int = 5,
+        *,
+        fuzzy: bool = False,
     ) -> list[Skill]:
-        """Rank against pre-casefolded (skill, title_lower, text_lower) tuples."""
+        """Rank against pre-casefolded (skill, title_lower, text_lower) tuples with BM25F."""
         if limit < 1:
             raise ValueError("--limit must be positive")
         terms = self.terms
         matched = [item for item in indexed if all(term in item[2] for term in terms)]
-        return [
-            item[0]
-            for item in nsmallest(limit, matched, key=lambda item: self._rank_title(item[1]))
-        ]
+        used_fuzzy = False
+        if not matched and fuzzy:
+            matched = [item for item in indexed if any(term in item[2] for term in terms)]
+            used_fuzzy = True
+        if not matched:
+            return []
+        if not used_fuzzy:
+            return [
+                item[0]
+                for item in nsmallest(limit, matched, key=lambda item: self._rank_title(item[1]))
+            ]
+
+        n_docs = max(len(indexed), 1)
+        avg_len = sum(len(item[2]) for item in indexed) / n_docs or 1.0
+        doc_freq = {term: sum(1 for item in indexed if term in item[2]) for term in terms}
+        idf = {
+            term: math.log(1.0 + (n_docs - df + 0.5) / (df + 0.5)) for term, df in doc_freq.items()
+        }
+
+        def score(item: tuple[Skill, str, str]) -> tuple[bool, bool, int, bool, int, float, str]:
+            _, title, text = item
+            base = self._rank_title(title)
+            k1 = 1.2
+            b = 0.75
+            dl_norm = 1.0 - b + b * (len(text) / avg_len)
+            bm25 = 0.0
+            for term in terms:
+                tf = 3.0 * title.count(term) + text.count(term)
+                if tf > 0:
+                    bm25 += idf[term] * ((tf * (k1 + 1.0)) / (tf + k1 * dl_norm))
+            return (*base[:-1], -round(bm25, 6), base[-1])
+
+        return [item[0] for item in nsmallest(limit, matched, key=score)]

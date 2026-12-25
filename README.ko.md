@@ -58,13 +58,31 @@ skill-lookup clang clang/references/flags.md
 
 스킬 파일이 바뀌면 다음 조회에서 캐시가 갱신된다. `skill-lookup --status clang`으로 캐시 사용 여부를 확인할 수 있다.
 
-절 제목을 알면 `--section`으로 그 절과 하위 절을 읽는다. 제목을 모르면 `--search`로 해당 스킬 안에서 검색한다. FTS5 검색은 일치하는 문서 경로와 제목, 발췌문을 최대 세 개 보여준다.
+절 제목을 알면 `--section`으로 그 절과 하위 절을 읽는다(여러 번 지정 가능). 먼저 `--toc`로 제목과 대략적인 토큰 수를 확인하고, 필요하면 `--max-tokens`로 출력 예산을 제한한다. 제목을 모르면 `--search`로 해당 스킬 안에서 검색한다.
 
 ```sh
-skill-lookup --section 'Workflow' clang
+skill-lookup --toc clang
+skill-lookup --section 'Workflow' --section 'Triggers' clang
+skill-lookup --max-tokens 400 clang
 skill-lookup --search 'RUNPATH' dynamic-linking
 skill-lookup --compact --search 'RUNPATH' dynamic-linking
 ```
+
+## 스킬 관리 및 공급망 방어
+
+```sh
+skill-lookup migrate --dry-run
+skill-lookup search https://github.com/TomoriLab/example.git "clang" --compact
+skill-lookup install https://github.com/TomoriLab/example.git --path skills/clang --pin
+skill-lookup load clang --target gemini
+skill-lookup unload --all
+skill-lookup verify --compact
+skill-lookup audit --compact
+skill-lookup list --json
+skill-lookup update
+```
+
+`install`과 `update`는 Git 훅·서브모듈·심볼릭 링크를 끈 상태로 체크아웃하고, 정확한 커밋 SHA와 SHA-256 트리 해시를 `skills.lock.json`에 기록한다. 설치 전 정적 감사로 Trojan Source·유니코드 태그(`U+E0000`–`U+E007F`)·파이프 실행·자격 증명 접근·업데이트 시 권한 상승(러그풀)을 차단하며, 실행 스크립트가 포함된 스킬은 `--allow-scripts`를 명시해야 한다.
 
 ## 코드 위치 저장하기
 

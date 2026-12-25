@@ -49,13 +49,30 @@ Repeat `--find` to run independent queries with one scan. The limit applies to e
 
 ```sh
 skill-lookup ko-writing clang dynamic-linking
-skill-lookup clang clang/references/flags.md
-skill-lookup --section 'Workflow' clang
+skill-lookup --toc clang
+skill-lookup --section 'Workflow' --section 'Triggers' clang
+skill-lookup --max-tokens 400 clang
 skill-lookup --search 'RUNPATH' dynamic-linking
 skill-lookup --compact --search 'RUNPATH' dynamic-linking
 ```
 
-Combine names and Markdown paths in reading order. Each file appears once. Relative names resolve under `$CODEX_HOME/skills`, `SKILL_LOOKUP_DIRS`, `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` in that order.
+Combine names and Markdown paths in reading order. Each file appears once. Relative names resolve under `$CODEX_HOME/skills`, `SKILL_LOOKUP_DIRS`, `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` in that order. Use `--toc` to inspect headings with approximate token counts before reading specific sections, repeat `--section` to read multiple sections in one call, or set `--max-tokens` to cap output size.
+
+## Manage skills with supply-chain checks
+
+```sh
+skill-lookup migrate --dry-run
+skill-lookup search https://github.com/TomoriLab/example.git "clang" --compact
+skill-lookup install https://github.com/TomoriLab/example.git --path skills/clang --pin
+skill-lookup load clang --target gemini
+skill-lookup unload --all
+skill-lookup verify --compact
+skill-lookup audit --compact
+skill-lookup list --json
+skill-lookup update
+```
+
+`install` and `update` pin exact Git commit SHAs and SHA-256 content trees in `skills.lock.json`, disable Git hooks/submodules/symlinks during fetch, enforce HTTPS and optional `SKILL_LOOKUP_TRUSTED_SOURCES`, block Trojan Source and Unicode Tag (`U+E0000`–`U+E007F`) smuggling, detect capability escalation (rug pulls) across updates, and require `--allow-scripts` for skills containing executable scripts.
 
 The `ko-writing` alias reads `effective-writing`, its base writing guide and `ai-slop-thresher`. It also includes [im-not-ai](https://github.com/epoko77-ai/im-not-ai)'s Codex skill, `humanize-korean`, when installed. Adding, editing or removing that file invalidates saved results that depend on the bundle.
 

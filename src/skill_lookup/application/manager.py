@@ -11,7 +11,12 @@ lazy import tempfile
 lazy from concurrent.futures import ThreadPoolExecutor
 
 from skill_lookup.domain.lockfile import LockedSkill, hash_skill_tree
-from skill_lookup.domain.security import AuditReport, audit_skill_directory, validate_source_url
+from skill_lookup.domain.security import (
+    AuditReport,
+    audit_skill_directory,
+    hash_and_audit_skill,
+    validate_source_url,
+)
 from skill_lookup.domain.skills import Skill, SkillQuery
 from skill_lookup.infrastructure.lockfile import LockfileStore
 lazy from skill_lookup.infrastructure.git import fetch_git_source
@@ -166,9 +171,11 @@ class SkillManager:
         allow_scripts: bool = False,
         trust: bool = False,
         force: bool = False,
+        verify_signature: bool = False,
     ) -> tuple[LockedSkill, AuditReport]:
         validated = validate_source_url(source, trusted_patterns=self.trusted_sources, trust=trust)
         lockfile = self.lockfile_store.load()
+        require_signed = verify_signature or os.environ.get("SKILL_LOOKUP_REQUIRE_SIGNED") == "1"
 
         with tempfile.TemporaryDirectory(prefix="skill-lookup-stage-") as temp_root:
             stage_root = Path(temp_root)
@@ -178,47 +185,28 @@ class SkillManager:
                 commit = "local"
                 resolved_ref = ref or "local"
             else:
-                fetched = fetch_git_source(validated, stage_root / "repo", ref=ref)
+                fetched = fetch_git_source(
+                    validated, stage_root / "repo", ref=ref, verify_signature=require_signed
+                )
                 checkout_dir = fetched.checkout_dir
                 commit = fetched.commit
                 resolved_ref = fetched.ref
 
-            src_skill_dir, rel_skill_path = _locate_skill_dir(checkout_dir, skill_path)
-            staged_skill = stage_root / "skill"
-            _copy_skill_tree(src_skill_dir, staged_skill)
-
-            report = audit_skill_directory(staged_skill)
-            _enforce_audit(report, allow_scripts=allow_scripts, trust=trust)
-
-            skill_name = name or _read_skill_name(staged_skill, src_skill_dir.name)
-            if "/" in skill_name or "\\" in skill_name or skill_name in {".", ".."}:
-                raise ValueError(f"Invalid skill name: {skill_name}")
-
-            target_dir = self.store / skill_name
-            if target_dir.exists() and not force and skill_name not in lockfile.skills:
-                raise ValueError(
-                    f"Skill directory '{target_dir}' already exists. Pass --force to overwrite."
-                )
-
-            tree_sha256, files = hash_skill_tree(staged_skill)
-            _atomic_replace_dir(staged_skill, target_dir)
-
-            now = _utc_now()
-            existing = lockfile.skills.get(skill_name)
-            locked = LockedSkill(
-                name=skill_name,
+            locked, report = self._install_from_checkout(
+                checkout_dir,
                 source_url=validated,
-                skill_path=rel_skill_path,
-                ref=resolved_ref,
                 commit=commit,
-                pinned=pin,
-                tree_sha256=tree_sha256,
-                files=files,
-                installed_at=existing.installed_at if existing else now,
-                updated_at=now,
-                has_scripts=report.has_scripts,
+                resolved_ref=resolved_ref,
+                skill_path=skill_path,
+                name=name,
+                pin=pin,
+                allow_scripts=allow_scripts,
+                trust=trust,
+                force=force,
+                existing=lockfile.skills.get(name) if name else None,
+                stage_root=stage_root,
             )
-            lockfile.skills[skill_name] = locked
+            lockfile.skills[locked.name] = locked
             self.lockfile_store.save(lockfile)
             return locked, report
 
@@ -242,8 +230,19 @@ class SkillManager:
         staged_skill = stage_root / f"skill-{os.getpid()}-{id(src_skill_dir)}"
         _copy_skill_tree(src_skill_dir, staged_skill)
 
-        report = audit_skill_directory(staged_skill)
+        tree_sha256, files, report = hash_and_audit_skill(staged_skill)
         _enforce_audit(report, allow_scripts=allow_scripts, trust=trust)
+
+        if existing is not None and not trust:
+            added_caps = sorted(set(report.capabilities) - set(existing.capabilities))
+            added_tools = sorted(set(report.allowed_tools) - set(existing.allowed_tools))
+            if added_caps or added_tools:
+                diff_parts = [f"+cap:{c}" for c in added_caps] + [f"+tool:{t}" for t in added_tools]
+                raise SecurityBlockError(
+                    f"Capability escalation (potential rug pull) detected on '{existing.name}': "
+                    f"{', '.join(diff_parts)}. Pass --trust to approve.",
+                    report,
+                )
 
         skill_name = name or _read_skill_name(staged_skill, src_skill_dir.name)
         if "/" in skill_name or "\\" in skill_name or skill_name in {".", ".."}:
@@ -255,7 +254,6 @@ class SkillManager:
                 f"Skill directory '{target_dir}' already exists. Pass --force to overwrite."
             )
 
-        tree_sha256, files = hash_skill_tree(staged_skill)
         _atomic_replace_dir(staged_skill, target_dir)
 
         now = _utc_now()
@@ -271,6 +269,9 @@ class SkillManager:
             installed_at=existing.installed_at if existing else now,
             updated_at=now,
             has_scripts=report.has_scripts,
+            capabilities=report.capabilities,
+            allowed_tools=report.allowed_tools,
+            description_sha256=report.description_sha256,
         )
         return locked, report
 
@@ -523,6 +524,7 @@ class SkillManager:
         lockfile = self.lockfile_store.load()
         imported_lock: list[str] = []
         now = _utc_now()
+        to_import: list[Path] = []
         if self.store.is_dir():
             for entry in sorted(self.store.iterdir()):
                 if entry.name.startswith(".") or not entry.is_dir() or entry.is_symlink():
@@ -530,20 +532,23 @@ class SkillManager:
                 if entry.name in lockfile.skills or not (entry / "SKILL.md").is_file():
                     continue
                 imported_lock.append(entry.name)
-                if dry_run:
-                    continue
+                if not dry_run:
+                    to_import.append(entry)
+
+        if not dry_run and to_import:
+
+            def _build_entry(entry: Path) -> LockedSkill | None:
                 try:
-                    tree_sha256, files = hash_skill_tree(entry)
-                    report = audit_skill_directory(entry)
+                    tree_sha256, files, report = hash_and_audit_skill(entry)
                 except OSError, ValueError:
-                    continue
+                    return None
                 meta = legacy_meta.get(entry.name, {})
                 raw_skill_path = str(meta.get("skillPath", "."))
                 if raw_skill_path.endswith("/SKILL.md"):
                     raw_skill_path = raw_skill_path.removesuffix("/SKILL.md")
                 elif raw_skill_path == "SKILL.md":
                     raw_skill_path = "."
-                lockfile.skills[entry.name] = LockedSkill(
+                return LockedSkill(
                     name=entry.name,
                     source_url=str(meta.get("sourceUrl") or str(entry)),
                     skill_path=raw_skill_path or ".",
@@ -555,9 +560,16 @@ class SkillManager:
                     installed_at=str(meta.get("installedAt") or now),
                     updated_at=str(meta.get("updatedAt") or now),
                     has_scripts=report.has_scripts,
+                    capabilities=report.capabilities,
+                    allowed_tools=report.allowed_tools,
+                    description_sha256=report.description_sha256,
                 )
 
-        if not dry_run and imported_lock:
+            workers = min(8, os.cpu_count() or 4, len(to_import))
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                for built in pool.map(_build_entry, to_import):
+                    if built is not None:
+                        lockfile.skills[built.name] = built
             self.lockfile_store.save(lockfile)
 
         return MigrationReport(
@@ -651,6 +663,37 @@ class SkillManager:
                     if entry.name not in unloaded:
                         unloaded.append(entry.name)
         return unloaded
+
+    def audit(self, targets: Sequence[str] = ()) -> list[tuple[str, AuditReport]]:
+        """Run supply-chain security audit on installed skills or local directories."""
+        items: list[tuple[str, Path]] = []
+        if targets:
+            for item in targets:
+                local = Path(item).expanduser()
+                if local.is_dir():
+                    items.append((local.name, local))
+                else:
+                    candidate = self.store / item
+                    if not candidate.is_dir():
+                        raise ValueError(f"Skill or directory not found: {item}")
+                    items.append((item, candidate))
+        elif self.store.is_dir():
+            for entry in sorted(self.store.iterdir()):
+                if (
+                    entry.is_dir()
+                    and not entry.name.startswith(".")
+                    and (entry / "SKILL.md").is_file()
+                ):
+                    items.append((entry.name, entry))
+
+        def _audit_one(pair: tuple[str, Path]) -> tuple[str, AuditReport]:
+            return pair[0], audit_skill_directory(pair[1])
+
+        if len(items) <= 1:
+            return [_audit_one(pair) for pair in items]
+        workers = min(8, os.cpu_count() or 4, len(items))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(_audit_one, items))
 
     def active_skills(
         self, *, target: str = "all", home: Path | None = None

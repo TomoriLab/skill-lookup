@@ -130,6 +130,11 @@ class SkillFiles:
                     "verify",
                     "pin",
                     "search",
+                    "migrate",
+                    "load",
+                    "unload",
+                    "active",
+                    "audit",
                 }
             ):
                 continue
@@ -173,7 +178,13 @@ class SkillFiles:
                                 and entry.is_file()
                                 and path not in versions
                             ):
-                                versions[path] = signature(entry.stat(follow_symlinks=True))
+                                # On Windows, DirEntry.stat() leaves st_dev/st_ino as 0; use os.stat.
+                                stat_result = (
+                                    os.stat(path)
+                                    if os.name == "nt"
+                                    else entry.stat(follow_symlinks=True)
+                                )
+                                versions[path] = signature(stat_result)
                         except OSError:
                             continue
                 pending.extend(sorted(children, reverse=True))

@@ -78,6 +78,7 @@ _MANAGE_COMMANDS = frozenset(
         "load",
         "unload",
         "active",
+        "audit",
     }
 )
 
@@ -191,10 +192,19 @@ async def lookup(
     ] = False,
     search: Annotated[str | None, typer.Option(help="Find up to three matching sections")] = None,
     section: Annotated[
-        str | None, typer.Option(help="Read an exact ATX heading and its subsections")
+        list[str] | None,
+        typer.Option(help="Read exact ATX headings and their subsections. Repeat for multiple."),
     ] = None,
     toc: Annotated[
-        bool, typer.Option("--toc", help="Show only Markdown headings to save tokens")
+        bool, typer.Option("--toc", help="Show only Markdown headings with token hints")
+    ] = False,
+    max_tokens: Annotated[
+        int | None,
+        typer.Option("--max-tokens", min=1, help="Cap output at approximate token budget"),
+    ] = None,
+    fuzzy: Annotated[
+        bool,
+        typer.Option("--fuzzy", help="Allow BM25F partial-match fallback when --find has 0 hits"),
     ] = False,
     status: Annotated[bool, typer.Option("--status", help="Report cache usage on stderr")] = False,
     version: Annotated[bool, typer.Option("--version", help="Show the installed version")] = False,
@@ -204,6 +214,7 @@ async def lookup(
         print(f"skill-lookup {__version__}")
         return
     find = find or None
+    section = section or None
     if sum(value is not None for value in (find, search, section)) + int(toc) > 1:
         raise typer.BadParameter("choose only one of --find, --search, --section and --toc")
     if compact and find is None and search is None:
@@ -219,7 +230,7 @@ async def lookup(
         if "" in queries:
             raise typer.BadParameter("--find requires at least one word")
         reports = await client.find_many(
-            queries, roots=[Path(name) for name in paths or ()], limit=limit or 5
+            queries, roots=[Path(name) for name in paths or ()], limit=limit or 5, fuzzy=fuzzy
         )
         if status:
             report = reports[0]
@@ -239,7 +250,9 @@ async def lookup(
             print(renderer.passage(passage, result.terms))
         return
 
-    for reading in await client.read(*(paths or ()), section=section, toc=toc):
+    for reading in await client.read(
+        *(paths or ()), section=section, toc=toc, max_tokens=max_tokens
+    ):
         if status:
             print(reading.status, reading.name, file=sys.stderr)
         # Windows text output already translates LF to CRLF.
@@ -265,6 +278,9 @@ def install_skill(
     force: Annotated[
         bool, typer.Option("--force", help="Overwrite existing skill directory")
     ] = False,
+    verify_signature: Annotated[
+        bool, typer.Option("--verify-signature", help="Require valid Git commit signature")
+    ] = False,
 ) -> None:
     """Install a skill into the local store with supply-chain checks."""
     locked, report = _manager().install(
@@ -276,6 +292,7 @@ def install_skill(
         allow_scripts=allow_scripts,
         trust=trust,
         force=force,
+        verify_signature=verify_signature,
     )
     pin_tag = " [pinned]" if locked.pinned else ""
     print(
@@ -315,9 +332,17 @@ def remove_skill(
 
 
 @manage_app.command("list")
-def list_skills() -> None:
+def list_skills(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable ASBOM JSON output")
+    ] = False,
+) -> None:
     """List skills managed in the local lockfile."""
-    for item in _manager().list_skills():
+    items = _manager().list_skills()
+    if as_json:
+        print(json.dumps([item.to_dict() for item in items], indent=2, ensure_ascii=False))
+        return
+    for item in items:
         pin_tag = "pinned" if item.pinned else "floating"
         print(
             f"{item.name}\t{item.ref}\t{item.commit[:12]}\t{pin_tag}\tsha256:{item.tree_sha256[:12]}"
@@ -462,6 +487,53 @@ def active_skills_cmd(
         return
     for name, directory in items:
         print(f"{name}\t{directory}")
+
+
+@manage_app.command("audit")
+def audit_skills_cmd(
+    targets: Annotated[
+        list[str] | None, typer.Argument(help="Skill names or local directories (default: all)")
+    ] = None,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON audit report")
+    ] = False,
+    compact: Annotated[
+        bool, typer.Option("--compact", help="Print only skills with findings plus a summary")
+    ] = False,
+) -> None:
+    """Run static supply-chain and prompt-injection audit on skills."""
+    results = _manager().audit(targets or ())
+    if as_json:
+        payload = [
+            {
+                "name": name,
+                "blocked": report.blocked,
+                "has_scripts": report.has_scripts,
+                "capabilities": list(report.capabilities),
+                "allowed_tools": list(report.allowed_tools),
+                "findings": [f._asdict() for f in report.findings],
+            }
+            for name, report in results
+        ]
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
+        if any(report.blocked for _, report in results):
+            raise typer.Exit(1)
+        return
+    flagged = 0
+    blocked = False
+    for name, report in results:
+        if report.blocked:
+            blocked = True
+        if report.findings:
+            flagged += 1
+            codes = ",".join(sorted({f"{f.severity}:{f.code}" for f in report.findings}))
+            print(f"{name}\t{codes}")
+        elif not compact:
+            print(f"{name}\tclean")
+    if compact:
+        print(f"audited={len(results)} flagged={flagged}")
+    if blocked:
+        raise typer.Exit(1)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

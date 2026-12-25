@@ -77,12 +77,17 @@ class AsyncSkillLookup:
                 raise
 
     async def find(
-        self, query: str, *, roots: Sequence[Path] = (), limit: int = 5
+        self, query: str, *, roots: Sequence[Path] = (), limit: int = 5, fuzzy: bool = False
     ) -> DiscoveryReport:
-        return (await self.find_many([query], roots=roots, limit=limit))[0]
+        return (await self.find_many([query], roots=roots, limit=limit, fuzzy=fuzzy))[0]
 
     async def find_many(
-        self, queries: Sequence[str], *, roots: Sequence[Path] = (), limit: int = 5
+        self,
+        queries: Sequence[str],
+        *,
+        roots: Sequence[Path] = (),
+        limit: int = 5,
+        fuzzy: bool = False,
     ) -> list[DiscoveryReport]:
         """Rank multiple queries against a single fresh catalog scan."""
         if limit < 1:
@@ -94,12 +99,18 @@ class AsyncSkillLookup:
             for directory in directories:
                 if not directory.is_dir():
                     raise InvalidRequest(f"Expected a skill directory: {directory}")
-            return Discovery(self.files, self.cache).find_many(requested, directories, limit)
+            return Discovery(self.files, self.cache).find_many(
+                requested, directories, limit, fuzzy=fuzzy
+            )
 
         return await self._run(discover)
 
     async def read(
-        self, *names: str, section: str | None = None, toc: bool = False
+        self,
+        *names: str,
+        section: str | Sequence[str] | None = None,
+        toc: bool = False,
+        max_tokens: int | None = None,
     ) -> list[Reading]:
         """Resolve and deduplicate the bundle before launching an ordered batch of reads."""
         if not names:
@@ -122,7 +133,13 @@ class AsyncSkillLookup:
                     tasks.create_task(consume())
         except* (OSError, ValueError) as errors:
             raise errors.exceptions[0] from None
-        return await self._run(reader.finish, [loaded[path] for path in paths], section, toc=toc)
+        return await self._run(
+            reader.finish,
+            [loaded[path] for path in paths],
+            section,
+            toc=toc,
+            max_tokens=max_tokens,
+        )
 
     async def search(self, query: str, *names: str) -> SearchResult:
         if not names:
