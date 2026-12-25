@@ -49,17 +49,37 @@ class DocumentReader:
             document = cached if cached is not None else handle.read()
             return LoadedDocument(name, handle.source, document, cached is not None)
 
-    def finish(self, loaded: Sequence[LoadedDocument], section: str | None = None) -> list[Reading]:
+    def finish(
+        self,
+        loaded: Sequence[LoadedDocument],
+        section: str | Sequence[str] | None = None,
+        *,
+        toc: bool = False,
+        max_tokens: int | None = None,
+    ) -> list[Reading]:
         changes = {item.source: item.document for item in loaded if not item.cached}
         refreshed = bool(changes) and self.cache.save_documents(changes)
-        return [
-            Reading(
-                item.name,
-                "hit" if item.cached else "refreshed" if refreshed else "source",
-                item.document.section(section) if section else item.document.text,
+        sections = (section,) if isinstance(section, str) else tuple(section) if section else ()
+        readings: list[Reading] = []
+        for item in loaded:
+            if toc:
+                body = item.document.toc()
+            elif len(sections) == 1:
+                body = item.document.section(sections[0])
+            elif sections:
+                body = item.document.sections(sections)
+            else:
+                body = item.document.text
+            if max_tokens is not None:
+                body = Markdown.truncate_budget(body, max_tokens)
+            readings.append(
+                Reading(
+                    item.name,
+                    "hit" if item.cached else "refreshed" if refreshed else "source",
+                    body,
+                )
             )
-            for item in loaded
-        ]
+        return readings
 
 
 class SearchFiles(Protocol):

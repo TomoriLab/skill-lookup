@@ -37,15 +37,26 @@ class AsyncSkillLookup:
         root: Path | None = None,
         database: Path | None = None,
         home: Path | None = None,
+        extra_roots: Sequence[Path] | None = None,
         max_concurrency: int = 4,
     ) -> None:
         if max_concurrency < 1:
             raise InvalidRequest("max_concurrency must be positive")
+        custom_home = home is not None
         home = home if home is not None else Path.home()
         root = root or Path(os.environ.get("CODEX_HOME", home / ".codex")) / "skills"
         cache = Path(os.environ.get("XDG_CACHE_HOME", home / ".cache")).absolute()
+        data_home = (
+            home / ".local" / "share"
+            if custom_home
+            else Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share")).expanduser()
+        )
+        store = data_home / "skill-lookup" / "skills"
+        if extra_roots is None:
+            raw_dirs = os.environ.get("SKILL_LOOKUP_DIRS", "")
+            extra_roots = tuple(Path(item) for item in raw_dirs.split(os.pathsep) if item.strip())
         self.database = database or cache / "codex-skill-lookup" / "v1.sqlite3"
-        self.files = SkillFiles(root, home=home)
+        self.files = SkillFiles(root, home=home, extra_roots=extra_roots, store=store)
         self.cache = SQLiteCache(self.database)
         self._limit = max_concurrency
         self._slots = asyncio.Semaphore(max_concurrency)
@@ -66,12 +77,17 @@ class AsyncSkillLookup:
                 raise
 
     async def find(
-        self, query: str, *, roots: Sequence[Path] = (), limit: int = 5
+        self, query: str, *, roots: Sequence[Path] = (), limit: int = 5, fuzzy: bool = False
     ) -> DiscoveryReport:
-        return (await self.find_many([query], roots=roots, limit=limit))[0]
+        return (await self.find_many([query], roots=roots, limit=limit, fuzzy=fuzzy))[0]
 
     async def find_many(
-        self, queries: Sequence[str], *, roots: Sequence[Path] = (), limit: int = 5
+        self,
+        queries: Sequence[str],
+        *,
+        roots: Sequence[Path] = (),
+        limit: int = 5,
+        fuzzy: bool = False,
     ) -> list[DiscoveryReport]:
         """Rank multiple queries against a single fresh catalog scan."""
         if limit < 1:
@@ -83,11 +99,19 @@ class AsyncSkillLookup:
             for directory in directories:
                 if not directory.is_dir():
                     raise InvalidRequest(f"Expected a skill directory: {directory}")
-            return Discovery(self.files, self.cache).find_many(requested, directories, limit)
+            return Discovery(self.files, self.cache).find_many(
+                requested, directories, limit, fuzzy=fuzzy
+            )
 
         return await self._run(discover)
 
-    async def read(self, *names: str, section: str | None = None) -> list[Reading]:
+    async def read(
+        self,
+        *names: str,
+        section: str | Sequence[str] | None = None,
+        toc: bool = False,
+        max_tokens: int | None = None,
+    ) -> list[Reading]:
         """Resolve and deduplicate the bundle before launching an ordered batch of reads."""
         if not names:
             raise InvalidRequest("provide a skill name or Markdown path")
@@ -109,7 +133,13 @@ class AsyncSkillLookup:
                     tasks.create_task(consume())
         except* (OSError, ValueError) as errors:
             raise errors.exceptions[0] from None
-        return await self._run(reader.finish, [loaded[path] for path in paths], section)
+        return await self._run(
+            reader.finish,
+            [loaded[path] for path in paths],
+            section,
+            toc=toc,
+            max_tokens=max_tokens,
+        )
 
     async def search(self, query: str, *names: str) -> SearchResult:
         if not names:

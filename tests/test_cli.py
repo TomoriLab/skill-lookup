@@ -22,6 +22,7 @@ class LookupCLI(unittest.TestCase):
             "USERPROFILE": str(self.home),
             "CODEX_HOME": str(self.skills.parent),
             "XDG_CACHE_HOME": str(self.cache),
+            "XDG_DATA_HOME": str(self.home / ".local" / "share"),
             "PYTHONIOENCODING": "utf-8",
         }
         binary = os.environ.get("SKILL_LOOKUP_BIN")

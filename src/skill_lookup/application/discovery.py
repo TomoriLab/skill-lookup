@@ -35,12 +35,17 @@ class Discovery:
         self.cache = cache
 
     def find(
-        self, query: SkillQuery, roots: Sequence[Path] = (), limit: int = 5
+        self, query: SkillQuery, roots: Sequence[Path] = (), limit: int = 5, *, fuzzy: bool = False
     ) -> DiscoveryReport:
-        return self.find_many([query], roots, limit)[0]
+        return self.find_many([query], roots, limit, fuzzy=fuzzy)[0]
 
     def find_many(
-        self, queries: Sequence[SkillQuery], roots: Sequence[Path] = (), limit: int = 5
+        self,
+        queries: Sequence[SkillQuery],
+        roots: Sequence[Path] = (),
+        limit: int = 5,
+        *,
+        fuzzy: bool = False,
     ) -> list[DiscoveryReport]:
         if not queries:
             return []
@@ -63,7 +68,15 @@ class Discovery:
             live.append(skill)
         if changed:
             self.cache.save_metadata(changed)
+        indexed = [
+            (skill, skill.name.casefold(), f"{skill.name} {skill.description}".casefold())
+            for skill in live
+        ]
         return [
-            DiscoveryReport(query.select(live, limit), len(live), len(live) - len(changed))
+            DiscoveryReport(
+                query.select_indexed(indexed, limit, fuzzy=fuzzy),
+                len(live),
+                len(live) - len(changed),
+            )
             for query in queries
         ]

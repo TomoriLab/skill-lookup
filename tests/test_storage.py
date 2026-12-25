@@ -141,3 +141,60 @@ class StorageTests(TestCase):
             for selected in (sources, sources[4:]):
                 hits = index.search(selected, ("marker",), load)
                 self.assertEqual([hit.path for hit in hits], [item.path for item in selected[:3]])
+
+    def test_store_and_extra_roots_resolve_scan_and_compact(self) -> None:
+        primary = self.root / "codex-skills"
+        extra = self.root / "extra-skills"
+        store = self.root / ".local" / "share" / "skill-lookup" / "skills"
+        for folder, label in (
+            (primary / "shared-name", "primary"),
+            (extra / "shared-name", "extra-shadowed"),
+            (extra / "extra-only", "extra"),
+            (store / "store-only", "store"),
+        ):
+            folder.mkdir(parents=True)
+            (folder / "SKILL.md").write_text(f"---\nname: {label}\n---\n", encoding="utf-8")
+
+        files = SkillFiles(primary, home=self.root, extra_roots=[extra], store=store)
+        self.assertEqual(
+            list(files.resolve(["shared-name", "extra-only", "store-only"])),
+            [
+                (primary / "shared-name" / "SKILL.md").resolve(),
+                (extra / "extra-only" / "SKILL.md").resolve(),
+                (store / "store-only" / "SKILL.md").resolve(),
+            ],
+        )
+        scanned = files.scan(())
+        self.assertIn(str((extra / "extra-only" / "SKILL.md").resolve()), scanned)
+        self.assertIn(str((store / "store-only" / "SKILL.md").resolve()), scanned)
+        self.assertEqual(
+            files.compact_target((extra / "extra-only" / "SKILL.md").resolve()), "extra-only"
+        )
+        self.assertEqual(
+            files.compact_target((store / "store-only" / "SKILL.md").resolve()), "store-only"
+        )
+
+    def test_async_lookup_reads_xdg_data_home_and_skill_lookup_dirs(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        from skill_lookup.api import AsyncSkillLookup
+
+        extra = self.root / "custom-skills"
+        xdg_data = self.root / "xdg-data"
+        store_skill = xdg_data / "skill-lookup" / "skills" / "archived" / "SKILL.md"
+        extra_skill = extra / "plugged" / "SKILL.md"
+        for path in (store_skill, extra_skill):
+            path.parent.mkdir(parents=True)
+            path.write_text("---\nname: test\n---\n", encoding="utf-8")
+
+        env = {
+            "XDG_DATA_HOME": str(xdg_data),
+            "SKILL_LOOKUP_DIRS": str(extra),
+        }
+        with patch.dict(os.environ, env, clear=False):
+            lookup = AsyncSkillLookup(root=self.root, database=self.database)
+        self.assertEqual(
+            list(lookup.files.resolve(["plugged", "archived"])),
+            [extra_skill.resolve(), store_skill.resolve()],
+        )

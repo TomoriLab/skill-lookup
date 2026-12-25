@@ -35,7 +35,9 @@ skill-lookup --compact --find "clang" --find "dynamic linking" --limit 2
 skill-lookup --find "build" .agents/skills
 ```
 
-`--find`는 `$CODEX_HOME/skills`(기본값 `~/.codex/skills`)와 `~/.agents/skills`의 하위 디렉터리를 검색한다. 디렉터리를 지정하면 해당 경로만 검색한다.
+`--find`는 `$CODEX_HOME/skills`(기본값 `~/.codex/skills`), `SKILL_LOOKUP_DIRS`(환경 변수, 경로 구분자로 여러 개 지정 가능), `~/.agents/skills`, `$XDG_DATA_HOME/skill-lookup/skills`(기본값 `~/.local/share/skill-lookup/skills`)의 하위 디렉터리를 순서대로 검색한다. 디렉터리를 직접 지정하면 해당 경로만 검색한다.
+
+에이전트가 `~/.agents/skills` 같은 자동 탐색 디렉터리의 스킬을 매 대화마다 프롬프트에 주입해 토큰을 과도하게 소비하는 경우, 스킬을 `~/.local/share/skill-lookup/skills`로 옮겨 두면 자동 주입을 막으면서 `skill-lookup`으로 필요할 때만 검색해 읽을 수 있다.
 
 이름과 설명에서 검색어가 모두 들어간 스킬을 찾는다. 이름이 정확히 일치하는 스킬부터 기본 5개까지 보여 준다. 각 줄에는 이름, `SKILL.md` 절대 경로, 설명 일부가 탭으로 구분되어 나온다. 본문은 검색하지 않는다. `--status`를 붙이면 확인한 스킬 수와 캐시 적중 건수를 볼 수 있다.
 
@@ -56,13 +58,44 @@ skill-lookup clang clang/references/flags.md
 
 스킬 파일이 바뀌면 다음 조회에서 캐시가 갱신된다. `skill-lookup --status clang`으로 캐시 사용 여부를 확인할 수 있다.
 
-절 제목을 알면 `--section`으로 그 절과 하위 절을 읽는다. 제목을 모르면 `--search`로 해당 스킬 안에서 검색한다. FTS5 검색은 일치하는 문서 경로와 제목, 발췌문을 최대 세 개 보여준다.
+절 제목을 알면 `--section`으로 그 절과 하위 절을 읽는다(여러 번 지정 가능). 먼저 `--toc`로 제목과 대략적인 토큰 수를 확인하고, 필요하면 `--max-tokens`로 출력 예산을 제한한다. 제목을 모르면 `--search`로 해당 스킬 안에서 검색한다.
 
 ```sh
-skill-lookup --section 'Workflow' clang
+skill-lookup --toc clang
+skill-lookup --section 'Workflow' --section 'Triggers' clang
+skill-lookup --max-tokens 400 clang
 skill-lookup --search 'RUNPATH' dynamic-linking
 skill-lookup --compact --search 'RUNPATH' dynamic-linking
 ```
+
+## 스킬 관리 및 공급망 방어
+
+```sh
+skill-lookup migrate --dry-run
+skill-lookup search https://github.com/TomoriLab/example.git "clang" --compact
+skill-lookup install https://github.com/TomoriLab/example.git --path skills/clang --pin
+skill-lookup load clang --target gemini
+skill-lookup unload --all
+skill-lookup verify --compact
+skill-lookup audit --compact
+skill-lookup list --json
+skill-lookup update
+```
+
+`install`과 `update`는 Git 훅·서브모듈·심볼릭 링크를 끈 상태로 체크아웃하고, 정확한 커밋 SHA와 SHA-256 트리 해시를 `skills.lock.json`에 기록한다. 설치 전 정적 감사로 Trojan Source·유니코드 태그(`U+E0000`–`U+E007F`)·파이프 실행·자격 증명 접근·업데이트 시 권한 상승(러그풀)을 차단하며, 실행 스크립트가 포함된 스킬은 `--allow-scripts`를 명시해야 한다.
+
+## 에이전트 프로파일 및 메타 스킬 부트스트랩
+
+```sh
+skill-lookup profile list
+skill-lookup profile add cursor "~/.cursor/skills"
+skill-lookup bootstrap install --target all
+skill-lookup bootstrap status --target all
+```
+
+에이전트별 스킬 디렉터리는 하드코딩 대신 프로파일 설정(`~/.local/share/skill-lookup/profiles.json`, 예제: [examples/profiles.json](examples/profiles.json))에서 동적으로 해석한다. `bootstrap` 명령으로 각 에이전트에 유일한 영어 `skill-lookup/SKILL.md` 메타 스킬을 설치·업데이트·점검할 수 있다.
+
+전체 Python API 문서는 [docs/api.ko.md](docs/api.ko.md) ([English](docs/api.md))에서 확인할 수 있다.
 
 ## 코드 위치 저장하기
 

@@ -35,7 +35,9 @@ skill-lookup --compact --find "clang" --find "dynamic linking" --limit 2
 skill-lookup --find "build" .agents/skills
 ```
 
-By default, `--find` searches `$CODEX_HOME/skills` (usually `~/.codex/skills`) and `~/.agents/skills`. Specify directories to search only those roots.
+By default, `--find` searches `$CODEX_HOME/skills` (usually `~/.codex/skills`), `SKILL_LOOKUP_DIRS` (path-separated environment variable), `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` (usually `~/.local/share/skill-lookup/skills`). Specify directories to search only those roots.
+
+If an agent auto-discovers `~/.agents/skills` and injects every skill into every prompt, move bulk skills to `~/.local/share/skill-lookup/skills` so they stay out of the system prompt while remaining searchable on demand via `skill-lookup`.
 
 All query terms must appear in the name or description. Exact names rank first. The default output contains up to five tab-separated rows with the name, absolute path to `SKILL.md` and a description excerpt. Discovery skips the document body. Add `--status` to see the number of scanned and cached skills on stderr.
 
@@ -47,13 +49,43 @@ Repeat `--find` to run independent queries with one scan. The limit applies to e
 
 ```sh
 skill-lookup ko-writing clang dynamic-linking
-skill-lookup clang clang/references/flags.md
-skill-lookup --section 'Workflow' clang
+skill-lookup --toc clang
+skill-lookup --section 'Workflow' --section 'Triggers' clang
+skill-lookup --max-tokens 400 clang
 skill-lookup --search 'RUNPATH' dynamic-linking
 skill-lookup --compact --search 'RUNPATH' dynamic-linking
 ```
 
-Combine names and Markdown paths in reading order. Each file appears once. Relative names resolve under `$CODEX_HOME/skills` first, then `~/.agents/skills`.
+Combine names and Markdown paths in reading order. Each file appears once. Relative names resolve under `$CODEX_HOME/skills`, `SKILL_LOOKUP_DIRS`, `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` in that order. Use `--toc` to inspect headings with approximate token counts before reading specific sections, repeat `--section` to read multiple sections in one call, or set `--max-tokens` to cap output size.
+
+## Manage skills with supply-chain checks
+
+```sh
+skill-lookup migrate --dry-run
+skill-lookup search https://github.com/TomoriLab/example.git "clang" --compact
+skill-lookup install https://github.com/TomoriLab/example.git --path skills/clang --pin
+skill-lookup load clang --target gemini
+skill-lookup unload --all
+skill-lookup verify --compact
+skill-lookup audit --compact
+skill-lookup list --json
+skill-lookup update
+```
+
+`install` and `update` pin exact Git commit SHAs and SHA-256 content trees in `skills.lock.json`, disable Git hooks/submodules/symlinks during fetch, enforce HTTPS and optional `SKILL_LOOKUP_TRUSTED_SOURCES`, block Trojan Source and Unicode Tag (`U+E0000`–`U+E007F`) smuggling, detect capability escalation (rug pulls) across updates, and require `--allow-scripts` for skills containing executable scripts.
+
+## Agent Profiles & Meta-Skill Bootstrap
+
+```sh
+skill-lookup profile list
+skill-lookup profile add cursor "~/.cursor/skills"
+skill-lookup bootstrap install --target all
+skill-lookup bootstrap status --target all
+```
+
+Agent skill directories are resolved from configurable profiles (`~/.local/share/skill-lookup/profiles.json`; see [examples/profiles.json](examples/profiles.json)). Use `bootstrap` to install and maintain `skill-lookup/SKILL.md` as the sole auto-discovered meta-skill across agents.
+
+See [docs/api.md](docs/api.md) ([한국어](docs/api.ko.md)) for the full Python API reference.
 
 The `ko-writing` alias reads `effective-writing`, its base writing guide and `ai-slop-thresher`. It also includes [im-not-ai](https://github.com/epoko77-ai/im-not-ai)'s Codex skill, `humanize-korean`, when installed. Adding, editing or removing that file invalidates saved results that depend on the bundle.
 

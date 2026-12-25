@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "profiles": {
+    "agents": {
+      "name": "agents",
+      "skills_dir": "~/.agents/skills",
+      "enabled": true
+    },
+    "gemini": {
+      "name": "gemini",
+      "skills_dir": "~/.gemini/config/skills",
+      "enabled": true
+    },
+    "claude": {
+      "name": "claude",
+      "skills_dir": "~/.claude/skills",
+      "enabled": true
+    },
+    "codex": {
+      "name": "codex",
+      "skills_dir": "$CODEX_HOME/skills",
+      "enabled": true
+    },
+    "cursor": {
+      "name": "cursor",
+      "skills_dir": "~/.cursor/skills",
+      "enabled": false
+    },
+    "windsurf": {
+      "name": "windsurf",
+      "skills_dir": "~/.codeium/windsurf/skills",
+      "enabled": false
+    }
+  }
+}
