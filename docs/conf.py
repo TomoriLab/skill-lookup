@@ -40,3 +40,29 @@ napoleon_use_ivar = True
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3.15", None),
 }
+
+
+def _configure_language(app: object, config: object) -> None:
+    """Exclude the inactive language's docs and render a clean EN/KO switcher."""
+    lang = getattr(config, "language", "en") or "en"
+    excludes: list[str] = list(getattr(config, "exclude_patterns", []))
+    if lang.startswith("ko"):
+        for item in ("index.rst", "api.md"):
+            if item not in excludes:
+                excludes.append(item)
+        config.root_doc = "index_ko"  # type: ignore[attr-defined]
+        switch_html = '<strong>한국어</strong> · <a href="../en/index.html">English</a>'
+    else:
+        for item in ("index_ko.rst", "api.ko.md"):
+            if item not in excludes:
+                excludes.append(item)
+        config.root_doc = "index"  # type: ignore[attr-defined]
+        switch_html = '<strong>English</strong> · <a href="../ko/index_ko.html">한국어</a>'
+    config.exclude_patterns = excludes  # type: ignore[attr-defined]
+    theme_opts = dict(getattr(config, "html_theme_options", {}))
+    theme_opts["announcement"] = f"Language: {switch_html}"
+    config.html_theme_options = theme_opts  # type: ignore[attr-defined]
+
+
+def setup(app: object) -> None:
+    app.connect("config-inited", _configure_language)  # type: ignore[attr-defined]

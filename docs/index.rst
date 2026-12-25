@@ -9,5 +9,4 @@ and supply-chain defense for AI coding agents.
    :caption: Contents
 
    api
-   api.ko
    modules

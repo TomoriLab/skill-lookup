@@ -1,7 +1,5 @@
 # Python API 레퍼런스
 
-[English](api.md)
-
 `skill-lookup`은 검색·문서 읽기·메모리 회상을 위한 비동기 클라이언트(`AsyncSkillLookup`)와 설치·공급망 감사·락파일 검증·온디맨드 로딩/언로딩·에이전트 프로파일 관리를 위한 동기 서비스(`SkillManager`)를 제공합니다.
 
 ## 1. 비동기 조회 API (`skill_lookup.api.AsyncSkillLookup`)

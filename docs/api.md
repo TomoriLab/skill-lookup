@@ -1,7 +1,5 @@
 # Python API Reference
 
-[한국어](api.ko.md)
-
 `skill-lookup` provides an asynchronous lookup client (`AsyncSkillLookup`) for discovery, reading, and memory recall, and a synchronous management service (`SkillManager`) for installation, supply-chain auditing, lockfile verification, on-demand loading/unloading, and agent profiles.
 
 ## 1. Asynchronous Lookup (`skill_lookup.api.AsyncSkillLookup`)
