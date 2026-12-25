@@ -136,6 +136,7 @@ class SkillFiles:
                     "active",
                     "audit",
                     "bootstrap",
+                    "profile",
                 }
             ):
                 continue

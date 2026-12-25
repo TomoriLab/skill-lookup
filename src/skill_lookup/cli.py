@@ -80,6 +80,7 @@ _MANAGE_COMMANDS = frozenset(
         "active",
         "audit",
         "bootstrap",
+        "profile",
     }
 )
 
@@ -560,6 +561,36 @@ def bootstrap_meta_skill(
     else:
         raise typer.BadParameter(
             f"Unknown bootstrap action '{action}'. Choose from: install, update, status, remove"
+        )
+
+
+@manage_app.command("profile")
+def manage_profiles(
+    action: Annotated[str, typer.Argument(help="Action: list, add, or remove")] = "list",
+    name: Annotated[str | None, typer.Argument(help="Profile name (for add/remove)")] = None,
+    skills_dir: Annotated[
+        str | None, typer.Argument(help="Skills directory path (for add)")
+    ] = None,
+) -> None:
+    """Manage agent profiles instead of hardcoding skill directories."""
+    manager = _manager()
+    if action == "list":
+        for profile, resolved in manager.list_profiles():
+            state = "enabled" if profile.enabled else "disabled"
+            print(f"{profile.name}\t{state}\t{profile.skills_dir}\t{resolved}")
+    elif action == "add":
+        if not name or not skills_dir:
+            raise typer.BadParameter("profile add requires <name> and <skills_dir>")
+        profile = manager.add_profile(name, skills_dir)
+        print(f"added\t{profile.name}\t{profile.skills_dir}")
+    elif action == "remove":
+        if not name:
+            raise typer.BadParameter("profile remove requires <name>")
+        manager.remove_profile(name)
+        print(f"removed\t{name}")
+    else:
+        raise typer.BadParameter(
+            f"Unknown profile action '{action}'. Choose from: list, add, remove"
         )
 
 

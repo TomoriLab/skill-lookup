@@ -326,3 +326,16 @@ class SkillManagementTests(TestCase):
         self.assertEqual(removed[0][1], "removed")
         after = self.manager.bootstrap_status("0.3.0", target="gemini", home=fake_home)
         self.assertEqual(after[0].state, "missing")
+
+    def test_custom_agent_profile_add_bootstrap_load_and_remove(self) -> None:
+        fake_home = self.root / "profile-home"
+        added = self.manager.add_profile("cursor", "~/.cursor/skills")
+        self.assertEqual(added.name, "cursor")
+
+        installed = self.manager.bootstrap_install("0.2.1", target="cursor", home=fake_home)
+        self.assertEqual(installed[0][1], "installed")
+        self.assertTrue((fake_home / ".cursor" / "skills" / "skill-lookup" / "SKILL.md").is_file())
+
+        self.manager.remove_profile("cursor")
+        with self.assertRaisesRegex(ValueError, "Unknown profile"):
+            self.manager.bootstrap_status("0.2.1", target="cursor", home=fake_home)

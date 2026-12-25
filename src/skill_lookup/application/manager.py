@@ -12,6 +12,7 @@ lazy from concurrent.futures import ThreadPoolExecutor
 
 from skill_lookup.domain.lockfile import LockedSkill, hash_skill_tree
 from skill_lookup.domain.metaskill import META_SKILL_NAME, meta_skill_digest, render_meta_skill
+from skill_lookup.domain.profiles import AgentProfile
 from skill_lookup.domain.security import (
     AuditReport,
     audit_skill_directory,
@@ -20,6 +21,7 @@ from skill_lookup.domain.security import (
 )
 from skill_lookup.domain.skills import Skill, SkillQuery
 from skill_lookup.infrastructure.lockfile import LockfileStore
+from skill_lookup.infrastructure.profiles import ProfileStore
 lazy from skill_lookup.infrastructure.git import fetch_git_source
 
 type VerificationStatus = Literal["ok", "missing-directory", "tampered"]
@@ -164,10 +166,12 @@ class SkillManager:
         store: Path,
         lockfile_path: Path | None = None,
         *,
+        profiles_path: Path | None = None,
         trusted_sources: tuple[str, ...] | None = None,
     ) -> None:
         self.store = store
         self.lockfile_store = LockfileStore(lockfile_path or store.parent / "skills.lock.json")
+        self.profile_store = ProfileStore(profiles_path or store.parent / "profiles.json")
         self.trusted_sources = (
             trusted_sources if trusted_sources is not None else _trusted_sources_from_env()
         )
@@ -589,26 +593,33 @@ class SkillManager:
             dry_run=dry_run,
         )
 
-    @staticmethod
-    def _target_dirs(target: str, home: Path) -> tuple[Path, ...]:
-        codex_skills = Path(os.environ.get("CODEX_HOME", home / ".codex")) / "skills"
-        mapping = {
-            "agents": (home / ".agents" / "skills",),
-            "gemini": (home / ".gemini" / "config" / "skills",),
-            "claude": (home / ".claude" / "skills",),
-            "codex": (codex_skills,),
-            "all": (
-                home / ".agents" / "skills",
-                home / ".gemini" / "config" / "skills",
-                home / ".claude" / "skills",
-                codex_skills,
-            ),
-        }
-        if target not in mapping:
-            raise ValueError(
-                f"Unknown target '{target}'. Choose from: agents, gemini, claude, codex, all"
-            )
-        return mapping[target]
+    def _target_dirs(self, target: str, home: Path) -> tuple[Path, ...]:
+        return self.profile_store.load().resolve_dirs(target, home=home)
+
+    def list_profiles(self, *, home: Path | None = None) -> list[tuple[AgentProfile, Path]]:
+        base_home = home if home is not None else Path.home()
+        registry = self.profile_store.load()
+        return [
+            (profile, profile.resolved_dir(home=base_home))
+            for _, profile in sorted(registry.profiles.items())
+        ]
+
+    def add_profile(self, name: str, skills_dir: str, *, enabled: bool = True) -> AgentProfile:
+        cleaned = name.strip()
+        if not cleaned or cleaned == "all":
+            raise ValueError(f"Invalid profile name: {name}")
+        registry = self.profile_store.load()
+        profile = AgentProfile(name=cleaned, skills_dir=skills_dir.strip(), enabled=enabled)
+        registry.profiles[cleaned] = profile
+        self.profile_store.save(registry)
+        return profile
+
+    def remove_profile(self, name: str) -> None:
+        registry = self.profile_store.load()
+        if name not in registry.profiles:
+            raise ValueError(f"Profile not found: {name}")
+        del registry.profiles[name]
+        self.profile_store.save(registry)
 
     def load_skills(
         self,
