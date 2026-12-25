@@ -84,6 +84,19 @@ skill-lookup update
 
 `install`과 `update`는 Git 훅·서브모듈·심볼릭 링크를 끈 상태로 체크아웃하고, 정확한 커밋 SHA와 SHA-256 트리 해시를 `skills.lock.json`에 기록한다. 설치 전 정적 감사로 Trojan Source·유니코드 태그(`U+E0000`–`U+E007F`)·파이프 실행·자격 증명 접근·업데이트 시 권한 상승(러그풀)을 차단하며, 실행 스크립트가 포함된 스킬은 `--allow-scripts`를 명시해야 한다.
 
+## 에이전트 프로파일 및 메타 스킬 부트스트랩
+
+```sh
+skill-lookup profile list
+skill-lookup profile add cursor "~/.cursor/skills"
+skill-lookup bootstrap install --target all
+skill-lookup bootstrap status --target all
+```
+
+에이전트별 스킬 디렉터리는 하드코딩 대신 프로파일 설정(`~/.local/share/skill-lookup/profiles.json`, 예제: [examples/profiles.json](examples/profiles.json))에서 동적으로 해석한다. `bootstrap` 명령으로 각 에이전트에 유일한 영어 `skill-lookup/SKILL.md` 메타 스킬을 설치·업데이트·점검할 수 있다.
+
+전체 Python API 문서는 [docs/api.ko.md](docs/api.ko.md) ([English](docs/api.md))에서 확인할 수 있다.
+
 ## 코드 위치 저장하기
 
 다음은 Swift Wayland 저장소에서 `ImportedProtocolProbe`를 어디서 실행하는지 확인하고 그 위치를 기억해 두는 예다. 저장과 조회는 같은 저장소 루트에서 실행한다.

@@ -74,6 +74,19 @@ skill-lookup update
 
 `install` and `update` pin exact Git commit SHAs and SHA-256 content trees in `skills.lock.json`, disable Git hooks/submodules/symlinks during fetch, enforce HTTPS and optional `SKILL_LOOKUP_TRUSTED_SOURCES`, block Trojan Source and Unicode Tag (`U+E0000`–`U+E007F`) smuggling, detect capability escalation (rug pulls) across updates, and require `--allow-scripts` for skills containing executable scripts.
 
+## Agent Profiles & Meta-Skill Bootstrap
+
+```sh
+skill-lookup profile list
+skill-lookup profile add cursor "~/.cursor/skills"
+skill-lookup bootstrap install --target all
+skill-lookup bootstrap status --target all
+```
+
+Agent skill directories are resolved from configurable profiles (`~/.local/share/skill-lookup/profiles.json`; see [examples/profiles.json](examples/profiles.json)). Use `bootstrap` to install and maintain `skill-lookup/SKILL.md` as the sole auto-discovered meta-skill across agents.
+
+See [docs/api.md](docs/api.md) ([한국어](docs/api.ko.md)) for the full Python API reference.
+
 The `ko-writing` alias reads `effective-writing`, its base writing guide and `ai-slop-thresher`. It also includes [im-not-ai](https://github.com/epoko77-ai/im-not-ai)'s Codex skill, `humanize-korean`, when installed. Adding, editing or removing that file invalidates saved results that depend on the bundle.
 
 Use `--section` for an exact ATX heading and its subsections. If you do not know the heading, `--search` returns up to three matching passages using SQLite FTS5 with the trigram tokenizer. Changed files refresh on the next lookup. Run `skill-lookup --status clang` to inspect cache use.
