@@ -209,6 +209,9 @@ async def lookup(
         bool,
         typer.Option("--fuzzy", help="Allow BM25F partial-match fallback when --find has 0 hits"),
     ] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON for --find or --search")
+    ] = False,
     status: Annotated[bool, typer.Option("--status", help="Report cache usage on stderr")] = False,
     version: Annotated[bool, typer.Option("--version", help="Show the installed version")] = False,
 ) -> None:
@@ -222,6 +225,10 @@ async def lookup(
         raise typer.BadParameter("choose only one of --find, --search, --section and --toc")
     if compact and find is None and search is None:
         raise typer.BadParameter("--compact requires --find or --search")
+    if as_json and find is None and search is None:
+        raise typer.BadParameter("--json requires --find or --search")
+    if as_json and compact:
+        raise typer.BadParameter("--json cannot be combined with --compact")
     if limit is not None and find is None:
         raise typer.BadParameter("--limit requires --find")
     if find is None and not paths:
@@ -239,16 +246,53 @@ async def lookup(
             report = reports[0]
             print(f"{report.scanned} skills, {report.cached} cached", file=sys.stderr)
         seen: set[str] = set()
+        payload = []
         for query, report in zip(queries, reports, strict=True):
             terms = query.split()
+            if as_json:
+                skills = []
+                for skill in report.skills:
+                    if skill.location in seen:
+                        continue
+                    seen.add(skill.location)
+                    skills.append(
+                        {
+                            "name": skill.name,
+                            "path": skill.location,
+                            "description": skill.description,
+                        }
+                    )
+                payload.append({"query": query, "skills": skills})
+                continue
             for skill in report.skills:
                 if skill.location not in seen:
                     seen.add(skill.location)
                     print(renderer.skill(skill, terms))
+        if as_json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
         return
 
     if search is not None:
         result = await client.search(search, *(paths or ()))
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "terms": list(result.terms),
+                        "passages": [
+                            {
+                                "path": str(passage.path),
+                                "heading": passage.heading,
+                                "text": passage.body,
+                            }
+                            for passage in result.passages
+                        ],
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+            return
         for passage in result.passages:
             print(renderer.passage(passage, result.terms))
         return

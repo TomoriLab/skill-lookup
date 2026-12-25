@@ -45,6 +45,8 @@ With `--compact`, the first column is a reusable lookup path. The second is a sh
 
 Repeat `--find` to run independent queries with one scan. The limit applies to each query. Results follow query order and each file appears once.
 
+Add `--json` to `--find` or `--search` for machine-readable output instead of tab-separated rows. `--find` emits one object per query with `query` and `skills` (each with `name`, `path` and the full `description`), preserving the same deduping across queries. `--search` emits `terms` and `passages` (each with `path`, `heading` and the full passage `text`). `--json` cannot be combined with `--compact`.
+
 ## Read a skill or section
 
 ```sh
