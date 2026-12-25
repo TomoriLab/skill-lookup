@@ -28,6 +28,12 @@ dev = [
     "ruff>=0.17.7",
     "ty>=1.4.0",
 ]
+docs = [
+    "sphinx>=8.0",
+    "myst-parser>=4.0",
+    "furo>=2024.8.6",
+    "sphinx-intl>=2.2",
+]
 
 [tool.ruff]
 target-version = "py315"

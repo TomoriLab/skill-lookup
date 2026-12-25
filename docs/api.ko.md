@@ -25,9 +25,7 @@ async def main() -> None:
         toc = await lookup.read(paths[0], toc=True)
         print(toc[0].text)
 
-        sections = await lookup.read(
-            paths[0], section=("Workflow", "Triggers"), max_tokens=400
-        )
+        sections = await lookup.read(paths[0], section=("Workflow", "Triggers"), max_tokens=400)
         print(sections[0].text)
 
 
