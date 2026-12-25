@@ -39,4 +39,5 @@ def render_meta_skill(version: str) -> str:
 
 
 def meta_skill_digest(version: str) -> str:
+    """Return the SHA-256 hex digest of the rendered meta-skill for ``version``."""
     return hashlib.sha256(render_meta_skill(version).encode("utf-8")).hexdigest()

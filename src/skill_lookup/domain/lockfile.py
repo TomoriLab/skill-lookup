@@ -34,6 +34,25 @@ class LockfileData(TypedDict):
 
 @dataclass(frozen=True, slots=True)
 class LockedSkill:
+    """Immutable lockfile record pinning a skill's provenance, hashes, and capabilities.
+
+    Attributes:
+        name: Installed skill directory name.
+        source_url: Normalized Git URL or local path from which the skill was installed.
+        skill_path: Repository-relative directory containing ``SKILL.md`` (or ``.``).
+        ref: Requested Git branch, tag, commit, or ``local``.
+        commit: Pinned 40-character Git commit SHA or ``local``.
+        pinned: Whether ``update`` skips this skill unless forced.
+        tree_sha256: Deterministic SHA-256 digest over all sorted ``(path, file_sha256)`` pairs.
+        files: Immutable mapping of POSIX relative paths to SHA-256 hex digests.
+        installed_at: ISO-8601 UTC timestamp of initial installation.
+        updated_at: ISO-8601 UTC timestamp of the latest update.
+        has_scripts: Whether the skill contains executable scripts.
+        capabilities: Sorted inferred capability tags recorded at install/update time.
+        allowed_tools: Tools declared via ``allowed-tools`` in ``SKILL.md``.
+        description_sha256: SHA-256 digest of the ``SKILL.md`` description field.
+    """
+
     name: str
     source_url: str
     skill_path: str
@@ -97,6 +116,8 @@ class LockedSkill:
 
 @dataclass(slots=True)
 class Lockfile:
+    """Top-level ``skills.lock.json`` container mapping skill names to :class:`LockedSkill`."""
+
     version: int = LOCKFILE_VERSION
     skills: dict[str, LockedSkill] = field(default_factory=dict)
 
@@ -120,7 +141,17 @@ class Lockfile:
 
 
 def hash_skill_tree(root: Path) -> tuple[str, frozendict[str, str]]:
-    """Compute a deterministic SHA-256 tree digest and per-file digests."""
+    """Compute a deterministic SHA-256 tree digest and per-file digests.
+
+    Args:
+        root: Skill directory to hash.
+
+    Returns:
+        A 2-tuple of ``(tree_sha256, files)`` using streaming ``hashlib.file_digest``.
+
+    Raises:
+        ValueError: If any symlink inside ``root`` resolves outside the skill directory.
+    """
     resolved_root = root.resolve(strict=True)
     files: dict[str, str] = {}
     pending = [resolved_root]

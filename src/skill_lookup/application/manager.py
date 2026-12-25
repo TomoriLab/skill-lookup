@@ -30,13 +30,15 @@ type BootstrapState = Literal["up-to-date", "outdated", "missing"]
 
 
 class BootstrapStatus(NamedTuple):
+    """Meta-skill installation state for a single agent profile directory."""
+
     target_dir: str
     state: BootstrapState
     extra_skills: int
 
 
 class SecurityBlockError(ValueError):
-    """Raised when a skill fails supply-chain security policy checks."""
+    """Raised when a skill fails supply-chain security or rug-pull policy checks."""
 
     def __init__(self, message: str, report: AuditReport) -> None:
         super().__init__(message)
@@ -44,6 +46,8 @@ class SecurityBlockError(ValueError):
 
 
 class VerificationResult(NamedTuple):
+    """Integrity verification outcome comparing disk contents against ``skills.lock.json``."""
+
     name: str
     ok: bool
     status: VerificationStatus
@@ -53,12 +57,16 @@ class VerificationResult(NamedTuple):
 
 
 class RemoteSkill(NamedTuple):
+    """Skill metadata discovered in a remote Git repository or local directory."""
+
     name: str
     skill_path: str
     description: str
 
 
 class MigrationReport(NamedTuple):
+    """Summary of a legacy ``~/.agents/skills`` migration run."""
+
     moved: tuple[str, ...]
     imported_lock: tuple[str, ...]
     removed_symlinks: tuple[str, ...]
@@ -161,6 +169,13 @@ def _atomic_replace_dir(staged: Path, target: Path) -> None:
 
 
 class SkillManager:
+    """Manage skill installation, updates, integrity verification, auditing, and profiles.
+
+    All installations are staged into a temporary directory, audited for supply-chain
+    and prompt-injection threats, hashed with SHA-256, and atomically swapped into
+    ``store`` before recording provenance in ``skills.lock.json``.
+    """
+
     def __init__(
         self,
         store: Path,

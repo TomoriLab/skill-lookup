@@ -42,6 +42,14 @@ def expand_profile_path(raw: str, *, home: Path) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class AgentProfile:
+    """Named agent profile binding a logical target to its skill discovery directory.
+
+    Attributes:
+        name: Profile identifier (e.g. ``gemini``, ``claude``, ``cursor``).
+        skills_dir: Raw path template supporting ``~`` and environment variables.
+        enabled: Whether this profile is included when targeting ``all``.
+    """
+
     name: str
     skills_dir: str
     enabled: bool = True
@@ -67,6 +75,8 @@ class AgentProfile:
 
 @dataclass(slots=True)
 class ProfileRegistry:
+    """Registry of configured :class:`AgentProfile` entries for dynamic path resolution."""
+
     profiles: dict[str, AgentProfile]
     version: int = PROFILES_VERSION
 

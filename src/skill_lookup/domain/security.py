@@ -11,12 +11,23 @@ lazy from urllib.parse import urlparse
 
 
 class Severity(StrEnum):
+    """Severity levels for supply-chain security audit findings."""
+
     CRITICAL = "critical"
     HIGH = "high"
     MEDIUM = "medium"
 
 
 class Finding(NamedTuple):
+    """Single static-analysis finding discovered inside a skill package.
+
+    Attributes:
+        severity: Risk level (`critical`, `high`, or `medium`).
+        code: Stable machine-readable rule identifier (e.g. ``hidden-unicode``).
+        path: POSIX path relative to the skill root.
+        message: Human-readable explanation of the detected risk.
+    """
+
     severity: Severity
     code: str
     path: str
@@ -24,6 +35,16 @@ class Finding(NamedTuple):
 
 
 class AuditReport(NamedTuple):
+    """Aggregated security audit and capability extraction result for a skill.
+
+    Attributes:
+        findings: All findings detected during directory inspection.
+        has_scripts: Whether any executable or script file is present.
+        capabilities: Sorted inferred capability tags (e.g. ``scripts``, ``network-egress``).
+        allowed_tools: Tools explicitly declared in ``SKILL.md`` frontmatter.
+        description_sha256: SHA-256 hex digest of the frontmatter description.
+    """
+
     findings: tuple[Finding, ...]
     has_scripts: bool
     capabilities: tuple[str, ...] = ()
@@ -32,14 +53,17 @@ class AuditReport(NamedTuple):
 
     @property
     def critical(self) -> tuple[Finding, ...]:
+        """Return only critical findings that unconditionally block installation."""
         return tuple(item for item in self.findings if item.severity is Severity.CRITICAL)
 
     @property
     def high(self) -> tuple[Finding, ...]:
+        """Return high-risk findings that require explicit ``--trust`` approval."""
         return tuple(item for item in self.findings if item.severity is Severity.HIGH)
 
     @property
     def blocked(self) -> bool:
+        """Return ``True`` when at least one critical finding is present."""
         return bool(self.critical)
 
 
@@ -122,7 +146,20 @@ _TEXT_EXTENSIONS = _SCRIPT_EXTENSIONS | frozenset(
 def validate_source_url(
     source: str, *, trusted_patterns: tuple[str, ...] = (), trust: bool = False
 ) -> str:
-    """Validate source transport security and optional allowlist."""
+    """Validate source transport security and optional allowlist rules.
+
+    Args:
+        source: Git URL (``https://``, ``ssh://``, ``git@...``) or local directory path.
+        trusted_patterns: Optional glob patterns restricting allowed hosts/repositories.
+        trust: When ``True``, bypasses the ``trusted_patterns`` allowlist check.
+
+    Returns:
+        Normalized source URL or resolved absolute local path.
+
+    Raises:
+        ValueError: If the source is empty, starts with ``-``, uses insecure ``http://``,
+            uses an unsupported scheme, or violates ``trusted_patterns``.
+    """
     cleaned = source.strip()
     if not cleaned:
         raise ValueError("Source URL or path must not be empty")
@@ -191,7 +228,15 @@ def _parse_frontmatter_security(content: str) -> tuple[str, str, tuple[str, ...]
 
 
 def hash_and_audit_skill(root: Path) -> tuple[str, frozendict[str, str], AuditReport]:
-    """Single-pass os.scandir SHA-256 tree hashing and supply-chain security audit."""
+    """Compute SHA-256 digests and run supply-chain auditing in a single ``os.scandir`` pass.
+
+    Args:
+        root: Path to the staged or installed skill directory.
+
+    Returns:
+        A 3-tuple of ``(tree_sha256, files, report)`` where ``files`` is an immutable
+        ``frozendict`` mapping POSIX relative paths to SHA-256 hex digests.
+    """
     resolved_root = root.resolve(strict=True)
     files: dict[str, str] = {}
     findings: list[Finding] = []
