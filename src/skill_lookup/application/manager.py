@@ -235,6 +235,7 @@ class SkillManager:
                 trust=trust,
                 force=force,
                 existing=lockfile.skills.get(name) if name else None,
+                existing_skills=lockfile.skills,
                 stage_root=stage_root,
             )
             lockfile.skills[locked.name] = locked
@@ -256,6 +257,7 @@ class SkillManager:
         force: bool,
         existing: LockedSkill | None,
         stage_root: Path,
+        existing_skills: dict[str, LockedSkill] | None = None,
     ) -> tuple[LockedSkill, AuditReport]:
         src_skill_dir, rel_skill_path = _locate_skill_dir(checkout_dir, skill_path)
         staged_skill = stage_root / f"skill-{os.getpid()}-{id(src_skill_dir)}"
@@ -263,6 +265,13 @@ class SkillManager:
 
         tree_sha256, files, report = hash_and_audit_skill(staged_skill)
         _enforce_audit(report, allow_scripts=allow_scripts, trust=trust)
+
+        skill_name = name or _read_skill_name(staged_skill, src_skill_dir.name)
+        if "/" in skill_name or "\\" in skill_name or skill_name in {".", ".."}:
+            raise ValueError(f"Invalid skill name: {skill_name}")
+
+        if existing is None and existing_skills is not None:
+            existing = existing_skills.get(skill_name)
 
         if existing is not None and not trust:
             added_caps = sorted(set(report.capabilities) - set(existing.capabilities))
@@ -274,10 +283,6 @@ class SkillManager:
                     f"{', '.join(diff_parts)}. Pass --trust to approve.",
                     report,
                 )
-
-        skill_name = name or _read_skill_name(staged_skill, src_skill_dir.name)
-        if "/" in skill_name or "\\" in skill_name or skill_name in {".", ".."}:
-            raise ValueError(f"Invalid skill name: {skill_name}")
 
         target_dir = self.store / skill_name
         if target_dir.exists() and not force and existing is None:
@@ -536,12 +541,9 @@ class SkillManager:
 
         removed_symlinks: list[str] = []
         if clean_symlinks:
-            symlink_dirs = (
-                base_home / ".gemini" / "config" / "skills",
-                base_home / ".claude" / "skills",
-            )
-            for directory in symlink_dirs:
-                if not directory.is_dir():
+            legacy_resolved = legacy_skills.resolve() if legacy_skills.exists() else legacy_skills
+            for directory in self._target_dirs("all", base_home):
+                if not directory.is_dir() or directory.resolve() == legacy_resolved:
                     continue
                 for entry in sorted(directory.iterdir()):
                     if entry.is_symlink():
