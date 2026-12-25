@@ -25,13 +25,24 @@ DEFAULT_PROFILE_SPECS: Final[tuple[tuple[str, str], ...]] = (
     ("gemini", "~/.gemini/config/skills"),
     ("claude", "~/.claude/skills"),
     ("codex", "$CODEX_HOME/skills"),
+    ("pi", "$PI_CODING_AGENT_DIR/skills"),
+    ("choco-pi", "$CHOCO_PI_HOME/agent/skills"),
 )
+
+# Fallbacks used when the matching environment variable is not set.
+_KNOWN_ENV_DEFAULTS: Final[dict[str, str]] = {
+    "CODEX_HOME": ".codex",
+    "PI_CODING_AGENT_DIR": ".pi/agent",
+    "CHOCO_PI_HOME": ".choco-pi",
+}
 
 
 def expand_profile_path(raw: str, *, home: Path) -> Path:
     """Expand environment variables and leading tilde against the given home."""
-    codex_home = os.environ.get("CODEX_HOME", str(home / ".codex"))
-    expanded = raw.replace("$CODEX_HOME", codex_home).replace("${CODEX_HOME}", codex_home)
+    expanded = raw
+    for variable, relative in _KNOWN_ENV_DEFAULTS.items():
+        value = os.environ.get(variable, str(home / relative))
+        expanded = expanded.replace(f"${{{variable}}}", value).replace(f"${variable}", value)
     expanded = os.path.expandvars(expanded)
     if expanded == "~":
         return home

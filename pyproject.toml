@@ -1,6 +1,6 @@
 [project]
 name = "skill-lookup"
-version = "0.2.2"
+version = "0.2.3"
 description = "Find installed Codex skills, read Markdown sections and recall verified code locations."
 readme = "README.md"
 license = "BSD-3-Clause"

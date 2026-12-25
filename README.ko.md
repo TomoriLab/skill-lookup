@@ -45,6 +45,8 @@ skill-lookup --find "build" .agents/skills
 
 `--find`를 여러 번 지정하면 스킬 목록을 한 번만 훑고 각 검색어에 `--limit`을 적용한다. 검색어를 입력한 순서대로 결과를 보여 주며 같은 파일은 한 번만 출력한다.
 
+`--find`나 `--search`에 `--json`을 붙이면 탭 구분 행 대신 기계 판독용 JSON을 출력한다. `--find`는 검색어마다 `query`와 `skills`(`name`, `path`, 전체 `description` 포함)를 담은 객체를 내며, 여러 검색어에 걸친 중복 제거도 유지한다. `--search`는 `terms`와 `passages`(`path`, `heading`, 전체 `text` 포함)를 출력한다. `--json`은 `--compact`와 함께 쓸 수 없다.
+
 ## 스킬 읽기
 
 스킬 이름과 Markdown 경로를 함께 넘기면 지정한 순서대로 읽고 같은 파일은 한 번만 출력한다. 스킬은 `~/.codex/skills`에서 먼저 찾고 `~/.agents/skills`에서 다시 찾는다. `CODEX_HOME`을 지정한 환경에서는 첫 경로가 `$CODEX_HOME/skills`다.
@@ -93,7 +95,7 @@ skill-lookup bootstrap install --target all
 skill-lookup bootstrap status --target all
 ```
 
-에이전트별 스킬 디렉터리는 하드코딩 대신 프로파일 설정(`~/.local/share/skill-lookup/profiles.json`, 예제: [examples/profiles.json](examples/profiles.json))에서 동적으로 해석한다. `bootstrap` 명령으로 각 에이전트에 유일한 영어 `skill-lookup/SKILL.md` 메타 스킬을 설치·업데이트·점검할 수 있다.
+에이전트별 스킬 디렉터리는 하드코딩 대신 프로파일 설정(`~/.local/share/skill-lookup/profiles.json`, 예제: [examples/profiles.json](examples/profiles.json))에서 동적으로 해석한다. 내장 프로파일에는 `agents`, `gemini`, `claude`, `codex`뿐 아니라 `pi`(`$PI_CODING_AGENT_DIR/skills`, 기본값 `~/.pi/agent/skills`)와 `choco-pi`(`$CHOCO_PI_HOME/agent/skills`, 기본값 `~/.choco-pi/agent/skills`)가 포함되어, `load`, `unload`, `active`, `bootstrap`에 `--target pi`나 `--target choco-pi`를 쓸 수 있다. `bootstrap` 명령으로 각 에이전트에 유일한 영어 `skill-lookup/SKILL.md` 메타 스킬을 설치·업데이트·점검할 수 있다.
 
 전체 Python API 문서는 [docs/api.ko.md](docs/api.ko.md) ([English](docs/api.md))에서 확인할 수 있다.
 

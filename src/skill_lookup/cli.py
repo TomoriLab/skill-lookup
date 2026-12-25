@@ -41,6 +41,7 @@ lazy import json
 lazy import sqlite3
 
 import typer
+from typer._click.core import Context
 from typer.main import get_command
 
 lazy from skill_lookup.api import AsyncSkillLookup, InvalidRequest
@@ -48,7 +49,7 @@ lazy from skill_lookup.application.manager import SecurityBlockError, SkillManag
 lazy from skill_lookup.domain.memory import Dependencies
 lazy from skill_lookup.presentation import Renderer
 
-__version__ = "0.2.2"
+__version__ = "0.2.3"
 
 
 def _application() -> typer.Typer:
@@ -208,6 +209,9 @@ async def lookup(
         bool,
         typer.Option("--fuzzy", help="Allow BM25F partial-match fallback when --find has 0 hits"),
     ] = False,
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit machine-readable JSON for --find or --search")
+    ] = False,
     status: Annotated[bool, typer.Option("--status", help="Report cache usage on stderr")] = False,
     version: Annotated[bool, typer.Option("--version", help="Show the installed version")] = False,
 ) -> None:
@@ -221,6 +225,10 @@ async def lookup(
         raise typer.BadParameter("choose only one of --find, --search, --section and --toc")
     if compact and find is None and search is None:
         raise typer.BadParameter("--compact requires --find or --search")
+    if as_json and find is None and search is None:
+        raise typer.BadParameter("--json requires --find or --search")
+    if as_json and compact:
+        raise typer.BadParameter("--json cannot be combined with --compact")
     if limit is not None and find is None:
         raise typer.BadParameter("--limit requires --find")
     if find is None and not paths:
@@ -238,16 +246,53 @@ async def lookup(
             report = reports[0]
             print(f"{report.scanned} skills, {report.cached} cached", file=sys.stderr)
         seen: set[str] = set()
+        payload = []
         for query, report in zip(queries, reports, strict=True):
             terms = query.split()
+            if as_json:
+                skills = []
+                for skill in report.skills:
+                    if skill.location in seen:
+                        continue
+                    seen.add(skill.location)
+                    skills.append(
+                        {
+                            "name": skill.name,
+                            "path": skill.location,
+                            "description": skill.description,
+                        }
+                    )
+                payload.append({"query": query, "skills": skills})
+                continue
             for skill in report.skills:
                 if skill.location not in seen:
                     seen.add(skill.location)
                     print(renderer.skill(skill, terms))
+        if as_json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
         return
 
     if search is not None:
         result = await client.search(search, *(paths or ()))
+        if as_json:
+            print(
+                json.dumps(
+                    {
+                        "terms": list(result.terms),
+                        "passages": [
+                            {
+                                "path": str(passage.path),
+                                "heading": passage.heading,
+                                "text": passage.body,
+                            }
+                            for passage in result.passages
+                        ],
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                )
+            )
+            return
         for passage in result.passages:
             print(renderer.passage(passage, result.terms))
         return
@@ -449,7 +494,10 @@ def migrate_environment(
 def load_skills_cmd(
     names: Annotated[list[str], typer.Argument(help="Skill names to load into active directory")],
     target: Annotated[
-        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+        str,
+        typer.Option(
+            "--target", help="Target directory: agents, gemini, claude, codex, pi, choco-pi, all"
+        ),
     ] = "agents",
     no_verify: Annotated[
         bool, typer.Option("--no-verify", help="Skip SHA-256 verification before loading")
@@ -465,7 +513,10 @@ def unload_skills_cmd(
     names: Annotated[list[str] | None, typer.Argument(help="Skill names to unload")] = None,
     unload_all: Annotated[bool, typer.Option("--all", help="Unload all active skills")] = False,
     target: Annotated[
-        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+        str,
+        typer.Option(
+            "--target", help="Target directory: agents, gemini, claude, codex, pi, choco-pi, all"
+        ),
     ] = "all",
 ) -> None:
     """Unload (deactivate) skills when no longer needed."""
@@ -479,7 +530,10 @@ def unload_skills_cmd(
 @manage_app.command("active")
 def active_skills_cmd(
     target: Annotated[
-        str, typer.Option("--target", help="Target directory: agents, gemini, claude, all")
+        str,
+        typer.Option(
+            "--target", help="Target directory: agents, gemini, claude, codex, pi, choco-pi, all"
+        ),
     ] = "all",
 ) -> None:
     """List currently loaded (active) skills."""
@@ -544,7 +598,10 @@ def bootstrap_meta_skill(
         str, typer.Argument(help="Action: install, update, status, or remove")
     ] = "status",
     target: Annotated[
-        str, typer.Option("--target", help="Target directory: agents, gemini, claude, codex, all")
+        str,
+        typer.Option(
+            "--target", help="Target directory: agents, gemini, claude, codex, pi, choco-pi, all"
+        ),
     ] = "all",
 ) -> None:
     """Install, update, inspect or remove the sole skill-lookup meta-skill for agents."""
@@ -594,8 +651,18 @@ def manage_profiles(
         )
 
 
+def _print_combined_help() -> None:
+    """Print lookup options and management commands in one help screen."""
+    for application in (app, manage_app):
+        command = get_command(application)
+        print(command.get_help(Context(command, info_name="skill-lookup")))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
+    if args in (["-h"], ["--help"]):
+        _print_combined_help()
+        return 0
     if args and args[0] in {"remember", "recall"}:
         command = memory_app
     elif args and args[0] in _MANAGE_COMMANDS:
