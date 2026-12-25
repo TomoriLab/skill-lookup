@@ -11,6 +11,7 @@ lazy from collections.abc import Sequence
 lazy from concurrent.futures import ThreadPoolExecutor
 
 from skill_lookup.domain.lockfile import LockedSkill, hash_skill_tree
+from skill_lookup.domain.metaskill import META_SKILL_NAME, meta_skill_digest, render_meta_skill
 from skill_lookup.domain.security import (
     AuditReport,
     audit_skill_directory,
@@ -22,7 +23,14 @@ from skill_lookup.infrastructure.lockfile import LockfileStore
 lazy from skill_lookup.infrastructure.git import fetch_git_source
 
 type VerificationStatus = Literal["ok", "missing-directory", "tampered"]
-type TargetScope = Literal["agents", "gemini", "claude", "all"]
+type TargetScope = Literal["agents", "gemini", "claude", "codex", "all"]
+type BootstrapState = Literal["up-to-date", "outdated", "missing"]
+
+
+class BootstrapStatus(NamedTuple):
+    target_dir: str
+    state: BootstrapState
+    extra_skills: int
 
 
 class SecurityBlockError(ValueError):
@@ -583,18 +591,23 @@ class SkillManager:
 
     @staticmethod
     def _target_dirs(target: str, home: Path) -> tuple[Path, ...]:
+        codex_skills = Path(os.environ.get("CODEX_HOME", home / ".codex")) / "skills"
         mapping = {
             "agents": (home / ".agents" / "skills",),
             "gemini": (home / ".gemini" / "config" / "skills",),
             "claude": (home / ".claude" / "skills",),
+            "codex": (codex_skills,),
             "all": (
                 home / ".agents" / "skills",
                 home / ".gemini" / "config" / "skills",
                 home / ".claude" / "skills",
+                codex_skills,
             ),
         }
         if target not in mapping:
-            raise ValueError(f"Unknown target '{target}'. Choose from: agents, gemini, claude, all")
+            raise ValueError(
+                f"Unknown target '{target}'. Choose from: agents, gemini, claude, codex, all"
+            )
         return mapping[target]
 
     def load_skills(
@@ -711,3 +724,81 @@ class SkillManager:
                 if entry.is_symlink() and entry.resolve().is_relative_to(resolved_store):
                     active.append((entry.name, str(directory)))
         return active
+
+    def bootstrap_install(
+        self,
+        version: str,
+        *,
+        target: str = "all",
+        home: Path | None = None,
+    ) -> list[tuple[str, str]]:
+        """Install or update the canonical skill-lookup meta-skill in target agent directories."""
+        base_home = home if home is not None else Path.home()
+        content = render_meta_skill(version)
+        expected_digest = meta_skill_digest(version)
+        results: list[tuple[str, str]] = []
+        for directory in self._target_dirs(target, base_home):
+            skill_file = directory / META_SKILL_NAME / "SKILL.md"
+            if skill_file.is_file():
+                current = skill_file.read_text(encoding="utf-8", errors="replace")
+                import hashlib
+
+                if hashlib.sha256(current.encode("utf-8")).hexdigest() == expected_digest:
+                    results.append((str(directory), "up-to-date"))
+                    continue
+                action = "updated"
+            else:
+                action = "installed"
+            skill_file.parent.mkdir(parents=True, exist_ok=True)
+            skill_file.write_text(content, encoding="utf-8")
+            results.append((str(directory), action))
+        return results
+
+    def bootstrap_status(
+        self,
+        version: str,
+        *,
+        target: str = "all",
+        home: Path | None = None,
+    ) -> list[BootstrapStatus]:
+        """Report meta-skill status and count of non-meta skills in each agent directory."""
+        import hashlib
+
+        base_home = home if home is not None else Path.home()
+        expected_digest = meta_skill_digest(version)
+        statuses: list[BootstrapStatus] = []
+        for directory in self._target_dirs(target, base_home):
+            skill_file = directory / META_SKILL_NAME / "SKILL.md"
+            extra = 0
+            if directory.is_dir():
+                for entry in directory.iterdir():
+                    if entry.name.startswith(".") or entry.name == META_SKILL_NAME:
+                        continue
+                    if entry.is_dir() or entry.is_symlink():
+                        extra += 1
+            if not skill_file.is_file():
+                state: BootstrapState = "missing"
+            else:
+                current = skill_file.read_text(encoding="utf-8", errors="replace")
+                digest = hashlib.sha256(current.encode("utf-8")).hexdigest()
+                state = "up-to-date" if digest == expected_digest else "outdated"
+            statuses.append(BootstrapStatus(str(directory), state, extra))
+        return statuses
+
+    def bootstrap_remove(
+        self,
+        *,
+        target: str = "all",
+        home: Path | None = None,
+    ) -> list[tuple[str, str]]:
+        """Remove the managed skill-lookup meta-skill from target agent directories."""
+        base_home = home if home is not None else Path.home()
+        results: list[tuple[str, str]] = []
+        for directory in self._target_dirs(target, base_home):
+            skill_dir = directory / META_SKILL_NAME
+            if skill_dir.exists():
+                shutil.rmtree(skill_dir)
+                results.append((str(directory), "removed"))
+            else:
+                results.append((str(directory), "not-installed"))
+        return results

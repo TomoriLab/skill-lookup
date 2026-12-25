@@ -306,3 +306,23 @@ class SkillManagementTests(TestCase):
         self.assertIn("line 2", multi)
         truncated = Markdown.truncate_budget("a" * 200 + "\n" + "b" * 200 + "\n", max_tokens=10)
         self.assertIn("[truncated at ~10 tokens", truncated)
+
+    def test_bootstrap_install_status_update_and_remove_meta_skill(self) -> None:
+        fake_home = self.root / "boot-home"
+        installed = self.manager.bootstrap_install("0.2.1", target="gemini", home=fake_home)
+        self.assertEqual(installed[0][1], "installed")
+
+        status = self.manager.bootstrap_status("0.2.1", target="gemini", home=fake_home)
+        self.assertEqual(status[0].state, "up-to-date")
+        self.assertEqual(status[0].extra_skills, 0)
+
+        # New version reports outdated and updates cleanly
+        outdated = self.manager.bootstrap_status("0.3.0", target="gemini", home=fake_home)
+        self.assertEqual(outdated[0].state, "outdated")
+        updated = self.manager.bootstrap_install("0.3.0", target="gemini", home=fake_home)
+        self.assertEqual(updated[0][1], "updated")
+
+        removed = self.manager.bootstrap_remove(target="gemini", home=fake_home)
+        self.assertEqual(removed[0][1], "removed")
+        after = self.manager.bootstrap_status("0.3.0", target="gemini", home=fake_home)
+        self.assertEqual(after[0].state, "missing")

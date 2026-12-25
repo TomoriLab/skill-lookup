@@ -79,6 +79,7 @@ _MANAGE_COMMANDS = frozenset(
         "unload",
         "active",
         "audit",
+        "bootstrap",
     }
 )
 
@@ -534,6 +535,32 @@ def audit_skills_cmd(
         print(f"audited={len(results)} flagged={flagged}")
     if blocked:
         raise typer.Exit(1)
+
+
+@manage_app.command("bootstrap")
+def bootstrap_meta_skill(
+    action: Annotated[
+        str, typer.Argument(help="Action: install, update, status, or remove")
+    ] = "status",
+    target: Annotated[
+        str, typer.Option("--target", help="Target directory: agents, gemini, claude, codex, all")
+    ] = "all",
+) -> None:
+    """Install, update, inspect or remove the sole skill-lookup meta-skill for agents."""
+    manager = _manager()
+    if action in {"install", "update"}:
+        for directory, outcome in manager.bootstrap_install(__version__, target=target):
+            print(f"{outcome}\t{directory}")
+    elif action == "status":
+        for item in manager.bootstrap_status(__version__, target=target):
+            print(f"{item.state}\textra_skills={item.extra_skills}\t{item.target_dir}")
+    elif action == "remove":
+        for directory, outcome in manager.bootstrap_remove(target=target):
+            print(f"{outcome}\t{directory}")
+    else:
+        raise typer.BadParameter(
+            f"Unknown bootstrap action '{action}'. Choose from: install, update, status, remove"
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

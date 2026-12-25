@@ -135,6 +135,7 @@ class SkillFiles:
                     "unload",
                     "active",
                     "audit",
+                    "bootstrap",
                 }
             ):
                 continue
