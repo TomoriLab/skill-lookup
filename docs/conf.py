@@ -7,8 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 project = "skill-lookup"
-author = "Euiseo Cha (TomoriLab)"
-copyright = "2026, Euiseo Cha (TomoriLab)"
+author = "Euiseo Cha (Tomori Lab)"
+copyright = "2026, Euiseo Cha (Tomori Lab)"
 release = "0.2.1"
 
 extensions = [
@@ -36,6 +36,7 @@ html_title = f"{project} {release}"
 
 autodoc_member_order = "bysource"
 autodoc_typehints = "description"
+napoleon_use_ivar = True
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3.15", None),
 }
