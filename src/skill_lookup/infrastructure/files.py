@@ -1,7 +1,7 @@
 """Resolve names, walk linked skill collections and read versioned files."""
 
 import os
-from collections.abc import Generator, Iterable, Iterator, Sequence
+from collections.abc import Collection, Generator, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from functools import cached_property
 from pathlib import Path
@@ -10,6 +10,8 @@ from typing import BinaryIO
 from skill_lookup.application import Signature, Source
 from skill_lookup.domain.documents import Markdown
 from skill_lookup.domain.skills import Skill
+from skill_lookup.infrastructure import skill_store
+lazy from skill_lookup.infrastructure.aliases import SkillAlias, load_aliases
 
 
 def signature(stat: os.stat_result) -> Signature:
@@ -39,15 +41,6 @@ class OpenDocument:
 
 class SkillFiles:
     ignored_directories = frozenset({".git", "__pycache__", "node_modules"})
-    writing_core = "ko-writing-core/SKILL.md"
-    optional_writing_skill = "humanize-korean/SKILL.md"
-    writing_guides = (
-        "effective-writing/SKILL.md",
-        "effective-writing/references/base-writing.md",
-        "ai-slop-thresher/SKILL.md",
-        optional_writing_skill,
-    )
-    aliases = frozenset({"ko-writing", "ko-writing-full"})
 
     def __init__(
         self,
@@ -60,11 +53,7 @@ class SkillFiles:
         self.home = home if home is not None else Path.home()
         self.root = root
         self.shared = self.home / ".agents" / "skills"
-        self.store = (
-            store
-            if store is not None
-            else self.home / ".local" / "share" / "skill-lookup" / "skills"
-        )
+        self.store = store if store is not None else skill_store(self.home)
         self.roots = tuple(
             dict.fromkeys(
                 (self.root, *(p.expanduser() for p in extra_roots), self.shared, self.store)
@@ -80,32 +69,38 @@ class SkillFiles:
             self.root / path,
         )
 
-    def _expand(self, argument: str, *, search: bool) -> Iterator[tuple[str, Path]]:
-        if argument not in self.aliases:
+    def _expand(
+        self, argument: str, alias: SkillAlias | None, *, search: bool
+    ) -> Iterator[tuple[str, Path]]:
+        if alias is None:
             yield argument, self._source_path(argument)
             return
 
-        include_available = False
-        if argument == "ko-writing":
-            core = self._source_path(self.writing_core)
-            if core.is_file():
-                yield self.writing_core, core
+        preferred = False
+        if alias.prefer:
+            path = self._source_path(alias.prefer)
+            if path.is_file() or (path / "SKILL.md").is_file():
+                yield alias.prefer, path
                 if not search:
                     return
-                # Search and saved results also depend on deferred guides when installed.
-                include_available = True
+                preferred = True
 
-        for name in self.writing_guides:
+        # Searches and saved results also track any available fallback documents.
+        for name in alias.paths:
             path = self._source_path(name)
-            if (include_available or name == self.optional_writing_skill) and not path.exists():
-                continue
-            yield name, path
+            if not preferred or path.exists():
+                yield name, path
+        for name in alias.optional:
+            path = self._source_path(name)
+            if path.exists():
+                yield name, path
 
     def resolve(self, arguments: Iterable[str], *, search: bool = False) -> dict[Path, str]:
         # Resolve the full bundle before printing, including any missing references.
+        aliases = load_aliases(self.store.parent / "aliases.json")
         sources: dict[Path, str] = {}
         for argument in arguments:
-            for name, path in self._expand(argument, search=search):
+            for name, path in self._expand(argument, aliases.get(argument), search=search):
                 if not search and path.is_dir():
                     path = path / "SKILL.md"
                 path = path.resolve(strict=True)
@@ -121,7 +116,7 @@ class SkillFiles:
         # Resolve Windows short names and symlinks once per command.
         return tuple(base.resolve() for base in self.roots), self.home.resolve()
 
-    def compact_target(self, path: Path) -> str:
+    def compact_target(self, path: Path, *, reserved: Collection[str] = ()) -> str:
         target = path.parent if path.name == "SKILL.md" else path
         bases, home = self._bases
         candidates = [
@@ -131,32 +126,10 @@ class SkillFiles:
             candidates.append(target.name)
         # An alias or a higher-priority skill may shadow the obvious short name.
         for candidate in dict.fromkeys(candidates):
-            if (
-                candidate.startswith(("-", "~"))
-                or candidate in self.aliases
-                or candidate
-                in {
-                    "remember",
-                    "recall",
-                    "install",
-                    "update",
-                    "remove",
-                    "list",
-                    "verify",
-                    "pin",
-                    "search",
-                    "migrate",
-                    "load",
-                    "unload",
-                    "active",
-                    "audit",
-                    "bootstrap",
-                    "profile",
-                }
-            ):
+            if candidate.startswith(("-", "~")) or candidate in reserved:
                 continue
             try:
-                if path in self.resolve([candidate]):
+                if self.resolve([candidate]) == {path: candidate}:
                     return candidate
             except OSError, ValueError:
                 pass

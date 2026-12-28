@@ -3,15 +3,73 @@
 from collections.abc import Collection, Generator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Event, get_ident
 from unittest import TestCase
+from unittest.mock import patch
 
 from skill_lookup.application import Signature, Source
 from skill_lookup.application.discovery import CachedSkill, Discovery
 from skill_lookup.application.documents import DocumentHandle, DocumentReader
+from skill_lookup.application.management import SkillActivity
+from skill_lookup.application.management.batch import map_skills
 from skill_lookup.application.memory import ResultMemory
 from skill_lookup.domain.documents import Markdown
 from skill_lookup.domain.memory import Dependencies, Fingerprint, Memory
 from skill_lookup.domain.skills import Skill, SkillQuery
+
+
+class BatchTests(TestCase):
+    def test_count_only_batches_skip_name_resolution_and_preserve_input_order(self) -> None:
+        def unexpected_name(item: int) -> str:
+            self.fail("Progress counts do not need a skill label")
+
+        counts = []
+        items = list(range(100))
+        result = map_skills(
+            str, items, name=unexpected_name, progress=lambda done, total: counts.append(done)
+        )
+        self.assertEqual(counts, list(range(len(items) + 1)))
+        self.assertEqual(result, list(map(str, items)))
+
+    def test_parallel_errors_still_follow_input_order(self) -> None:
+        def check(number: int) -> int:
+            if number in {20, 24}:
+                raise ValueError(f"invalid {number}")
+            return number
+
+        with self.assertRaisesRegex(ValueError, "invalid 20"):
+            map_skills(check, range(40), activity=lambda item: None)
+
+    def test_activity_follows_running_workers_without_reordering_results(self) -> None:
+        caller = get_ident()
+        release = {"slow": Event(), "fast": Event()}
+        counts: list[int] = []
+        activities: list[SkillActivity] = []
+
+        def work(name: str) -> str:
+            self.assertTrue(release[name].wait(5))
+            return name
+
+        def describe(item: SkillActivity) -> None:
+            self.assertEqual(get_ident(), caller)
+            activities.append(item)
+            if item.others:
+                release["fast"].set()
+            elif counts[-1] == 1:
+                release["slow"].set()
+
+        with patch("os.cpu_count", return_value=2):
+            results = map_skills(
+                work,
+                ["slow", "fast"],
+                name=str,
+                progress=lambda done, total: counts.append(done),
+                activity=describe,
+            )
+        self.assertEqual(results, ["slow", "fast"])
+        self.assertEqual(counts, [0, 1, 2])
+        self.assertEqual(activities[1].others, 1)
+        self.assertEqual(activities[-1], SkillActivity("slow"))
 
 
 class FakeCatalog:

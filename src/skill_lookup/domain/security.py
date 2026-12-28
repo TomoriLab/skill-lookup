@@ -9,6 +9,8 @@ lazy import fnmatch
 lazy import hashlib
 lazy from urllib.parse import urlparse
 
+lazy from skill_lookup.domain.lockfile import file_sha256
+
 
 class Severity(StrEnum):
     """Severity levels for supply-chain security audit findings."""
@@ -237,8 +239,44 @@ def hash_and_audit_skill(root: Path) -> tuple[str, frozendict[str, str], AuditRe
         A 3-tuple of ``(tree_sha256, files, report)`` where ``files`` is an immutable
         ``frozendict`` mapping POSIX relative paths to SHA-256 hex digests.
     """
-    resolved_root = root.resolve(strict=True)
     files: dict[str, str] = {}
+    report = _scan_skill(root, files)
+    tree_hasher = hashlib.sha256()
+    for rel, digest in sorted(files.items()):
+        tree_hasher.update(f"{rel}:{digest}\n".encode())
+    return tree_hasher.hexdigest(), frozendict(files), report
+
+
+def audit_skill_directory(root: Path) -> AuditReport:
+    """Inspect a staged skill directory for supply-chain and prompt-injection risks."""
+    return _scan_skill(root, None)
+
+
+def _read_for_audit(
+    path: Path, rel: str, files: dict[str, str] | None, *, inspect_text: bool
+) -> str | None:
+    with path.open("rb") as stream:
+        if not inspect_text:
+            if files is not None:
+                files[rel] = file_sha256(stream)
+            else:
+                # A standalone audit must still surface read errors anywhere in a binary.
+                while stream.read(256 * 1024):
+                    pass
+            return None
+        raw = stream.read()
+
+    if files is not None:
+        files[rel] = hashlib.sha256(raw).hexdigest()
+    try:
+        # Only the text checks use universal newlines. Digests cover the exact bytes above.
+        return raw.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError:
+        return None
+
+
+def _scan_skill(root: Path, files: dict[str, str] | None) -> AuditReport:
+    resolved_root = root.resolve(strict=True)
     findings: list[Finding] = []
     capabilities: set[str] = set()
     has_scripts = False
@@ -252,7 +290,8 @@ def hash_and_audit_skill(root: Path) -> tuple[str, frozendict[str, str], AuditRe
         with os.scandir(current) as entries:
             for entry in entries:
                 path = Path(entry.path)
-                rel = path.relative_to(resolved_root).as_posix()
+                relative = path.relative_to(resolved_root)
+                rel = relative.as_posix()
                 if entry.name == ".git":
                     findings.append(
                         Finding(
@@ -281,13 +320,11 @@ def hash_and_audit_skill(root: Path) -> tuple[str, frozendict[str, str], AuditRe
                 if not entry.is_file(follow_symlinks=False):
                     continue
 
-                with path.open("rb") as stream:
-                    files[rel] = hashlib.file_digest(stream, "sha256").hexdigest()
-
+                suffix = path.suffix.lower()
                 st_mode = entry.stat(follow_symlinks=False).st_mode
                 is_script = (
-                    path.suffix.lower() in _SCRIPT_EXTENSIONS
-                    or "scripts" in path.relative_to(resolved_root).parts
+                    suffix in _SCRIPT_EXTENSIONS
+                    or "scripts" in relative.parts
                     or bool(st_mode & 0o111)
                 )
                 if is_script:
@@ -302,12 +339,10 @@ def hash_and_audit_skill(root: Path) -> tuple[str, frozendict[str, str], AuditRe
                         )
                     )
 
-                if path.suffix.lower() not in _TEXT_EXTENSIONS and not is_script:
-                    continue
-
-                try:
-                    content = path.read_text(encoding="utf-8")
-                except OSError, UnicodeDecodeError:
+                content = _read_for_audit(
+                    path, rel, files, inspect_text=is_script or suffix in _TEXT_EXTENSIONS
+                )
+                if content is None:
                     continue
 
                 if _HIDDEN_UNICODE_RE.search(content):
@@ -320,7 +355,7 @@ def hash_and_audit_skill(root: Path) -> tuple[str, frozendict[str, str], AuditRe
                         )
                     )
 
-                if path.suffix.lower() == ".md" and _HTML_COMMENT_INJECTION_RE.search(content):
+                if suffix == ".md" and _HTML_COMMENT_INJECTION_RE.search(content):
                     findings.append(
                         Finding(
                             Severity.HIGH,
@@ -367,21 +402,10 @@ def hash_and_audit_skill(root: Path) -> tuple[str, frozendict[str, str], AuditRe
 
         pending.extend(subdirs)
 
-    tree_hasher = hashlib.sha256()
-    for rel, digest in sorted(files.items()):
-        tree_hasher.update(f"{rel}:{digest}\n".encode())
-
-    report = AuditReport(
+    return AuditReport(
         tuple(findings),
         has_scripts,
         tuple(sorted(capabilities)),
         allowed_tools,
         description_sha256,
     )
-    return tree_hasher.hexdigest(), frozendict(files), report
-
-
-def audit_skill_directory(root: Path) -> AuditReport:
-    """Inspect a staged skill directory for supply-chain and prompt-injection risks."""
-    _, _, report = hash_and_audit_skill(root)
-    return report

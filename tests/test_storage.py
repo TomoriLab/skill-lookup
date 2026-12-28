@@ -44,6 +44,28 @@ class StorageTests(TestCase):
         )
         self.assertIsNone(cache.get_document(Source(path, Signature("different"))))
 
+    def test_aliases_validate_configuration_and_refresh_on_the_same_client(self) -> None:
+        config = self.files.store.parent / "aliases.json"
+        config.parent.mkdir(parents=True)
+        for name in ("one", "two"):
+            (self.root / f"{name}.md").write_text(name, encoding="utf-8")
+            config.write_text('{"bundle":{"paths":["' + name + '.md"]}}', encoding="utf-8")
+            self.assertEqual(list(self.files.resolve(["bundle"])), [self.root / f"{name}.md"])
+        for invalid in (
+            "{",
+            "[]",
+            '{"bundle": {"paths": []}}',
+            '{"bundle": {"paths": "one.md"}}',
+            '{"bundle": {"paths": ["one.md"], "optional": [false]}}',
+            '{"bundle": {"paths": ["two.md"], "prefer": 1}}',
+            '{"bundle": {"paths": ["one.md"], "typo": true}}',
+            '{"../other": {"paths": ["two.md"]}}',
+        ):
+            with self.subTest(invalid=invalid):
+                config.write_text(invalid, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "aliases.json"):
+                    self.files.resolve(["bundle"])
+
     def test_metadata_and_indexing_reject_a_changed_version(self) -> None:
         path = self.root / "tool/SKILL.md"
         path.parent.mkdir()
@@ -194,6 +216,8 @@ class StorageTests(TestCase):
         }
         with patch.dict(os.environ, env, clear=False):
             lookup = AsyncSkillLookup(root=self.root, database=self.database)
+            isolated = AsyncSkillLookup(home=self.root)
+        self.assertEqual(isolated.files.store, self.root / ".local/share/skill-lookup/skills")
         self.assertEqual(
             list(lookup.files.resolve(["plugged", "archived"])),
             [extra_skill.resolve(), store_skill.resolve()],

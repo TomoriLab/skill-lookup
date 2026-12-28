@@ -1,6 +1,7 @@
 """Sphinx configuration for skill-lookup documentation."""
 
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -9,7 +10,7 @@ sys.path.insert(0, str(ROOT / "src"))
 project = "skill-lookup"
 author = "Euiseo Cha (Tomori Lab)"
 copyright = "2026, Euiseo Cha (Tomori Lab)"
-release = "0.2.3"
+release = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
 extensions = [
     "myst_parser",

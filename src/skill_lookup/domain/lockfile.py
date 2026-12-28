@@ -3,7 +3,7 @@
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Final, TypedDict
+from typing import BinaryIO, Final, TypedDict
 lazy import hashlib
 lazy from collections.abc import Mapping
 
@@ -71,6 +71,10 @@ class LockedSkill:
     description_sha256: str = ""
     includes: tuple[str, ...] = ()
 
+    def __post_init__(self) -> None:
+        # A frozen record must also own an immutable snapshot of caller-supplied hashes.
+        object.__setattr__(self, "files", frozendict(self.files))
+
     def to_dict(self) -> LockedSkillData:
         data: LockedSkillData = {
             "name": self.name,
@@ -113,7 +117,7 @@ class LockedSkill:
             commit=str(data["commit"]),
             pinned=bool(data.get("pinned", False)),
             tree_sha256=str(data["tree_sha256"]),
-            files=frozendict(files_map),
+            files=files_map,
             installed_at=str(data["installed_at"]),
             updated_at=str(data["updated_at"]),
             has_scripts=bool(data.get("has_scripts", False)),
@@ -150,6 +154,14 @@ class Lockfile:
         return cls(version=version, skills=skills)
 
 
+def file_sha256(stream: BinaryIO) -> str:
+    """Hash a regular file without allocating a large streaming buffer for small inputs."""
+    digest = hashlib.sha256()
+    while block := stream.read(64 * 1024):
+        digest.update(block)
+    return digest.hexdigest()
+
+
 def hash_skill_tree(root: Path) -> tuple[str, frozendict[str, str]]:
     """Compute a deterministic SHA-256 tree digest and per-file digests.
 
@@ -157,35 +169,32 @@ def hash_skill_tree(root: Path) -> tuple[str, frozendict[str, str]]:
         root: Skill directory to hash.
 
     Returns:
-        A 2-tuple of ``(tree_sha256, files)`` using streaming ``hashlib.file_digest``.
+        A 2-tuple of ``(tree_sha256, files)`` using streaming SHA-256.
 
     Raises:
         ValueError: If any symlink inside ``root`` resolves outside the skill directory.
     """
     resolved_root = root.resolve(strict=True)
     files: dict[str, str] = {}
-    pending = [resolved_root]
+    pending = [(str(resolved_root), "")]
 
     while pending:
-        current = pending.pop()
-        subdirs: list[Path] = []
+        current, prefix = pending.pop()
         with os.scandir(current) as entries:
             for entry in entries:
                 if entry.name == ".git":
                     continue
-                path = Path(entry.path)
                 if entry.is_symlink():
+                    path = Path(entry.path)
                     target = path.resolve()
                     if not target.is_relative_to(resolved_root):
                         raise ValueError(f"Symlink escapes skill root: {path}")
                     continue
                 if entry.is_dir(follow_symlinks=False):
-                    subdirs.append(path)
+                    pending.append((entry.path, prefix + entry.name + "/"))
                 elif entry.is_file(follow_symlinks=False):
-                    rel = path.relative_to(resolved_root).as_posix()
-                    with path.open("rb") as stream:
-                        files[rel] = hashlib.file_digest(stream, "sha256").hexdigest()
-        pending.extend(subdirs)
+                    with open(entry.path, "rb") as stream:
+                        files[prefix + entry.name] = file_sha256(stream)
 
     tree_hasher = hashlib.sha256()
     for rel, digest in sorted(files.items()):

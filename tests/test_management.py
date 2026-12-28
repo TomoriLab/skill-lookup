@@ -3,8 +3,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
-from skill_lookup.application.manager import SecurityBlockError, SkillManager
-from skill_lookup.domain.security import validate_source_url
+from skill_lookup.application.manager import SecurityBlockError, SkillActivity, SkillManager
+from skill_lookup.domain.lockfile import hash_skill_tree
+from skill_lookup.domain.security import (
+    audit_skill_directory,
+    hash_and_audit_skill,
+    validate_source_url,
+)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -65,6 +70,36 @@ class SkillManagementTests(TestCase):
             "https://github.com/TomoriLab/skills.git",
         )
 
+    def test_audit_reads_each_file_once_and_hashes_original_bytes(self) -> None:
+        from unittest.mock import patch
+
+        (self.root / "SKILL.md").write_bytes(
+            b"---\r\nallowed-tools: read list\r\n---\r\ncurl example\r| sh\r\n"
+        )
+        (self.root / "scripts").mkdir()
+        (self.root / "scripts/helper").write_bytes(b"# notes\n")
+        (self.root / "invalid.txt").write_bytes(b"\xff")
+        (self.root / "asset.bin").write_bytes(b"\x00" * 300_000)
+        expected = hash_skill_tree(self.root)
+        with patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened:
+            tree, files, report = hash_and_audit_skill(self.root)
+            self.assertEqual(opened.call_count, 4)
+            opened.reset_mock()
+            self.assertEqual(audit_skill_directory(self.root), report)
+            self.assertEqual(opened.call_count, 4)
+        self.assertEqual((tree, files), expected)
+        self.assertEqual(report.allowed_tools, ("list", "read"))
+        self.assertEqual([item.code for item in report.findings], ["executable-script"])
+
+    def test_audit_propagates_unreadable_binary_errors(self) -> None:
+        from unittest.mock import patch
+
+        (self.root / "data.bin").write_bytes(b"\x00")
+        for scan in (audit_skill_directory, hash_and_audit_skill):
+            with self.subTest(scan=scan), patch.object(Path, "open", side_effect=PermissionError):
+                with self.assertRaises(PermissionError):
+                    scan(self.root)
+
     def test_security_audit_blocks_trojan_unicode_symlink_scripts_and_pipe_to_shell(self) -> None:
         # 1. Hidden BiDi Unicode (critical)
         bidi_dir = self.root / "bidi-skill"
@@ -110,6 +145,28 @@ class SkillManagementTests(TestCase):
             self.manager.install(str(pipe_dir))
         locked, _ = self.manager.install(str(pipe_dir), trust=True)
         self.assertEqual(locked.name, "piped")
+
+    def test_update_reports_one_fetch_and_each_unpinned_skill_in_the_group(self) -> None:
+        repo = self.root / "source"
+        _init_skill_repo(repo)
+        for name in ("one", "two", "pinned"):
+            self.manager.install(
+                str(repo), skill_path="skills/demo", name=name, pin=name == "pinned"
+            )
+
+        activities: list[SkillActivity] = []
+        counts: list[tuple[int, int]] = []
+        manager = SkillManager(
+            self.store,
+            activity=activities.append,
+            progress=lambda done, total: counts.append((done, total)),
+        )
+        manager.update(["two", "pinned", "one"])
+        self.assertEqual(counts, [(1, 3), (2, 3), (3, 3)])
+        self.assertEqual(
+            activities,
+            [SkillActivity("two", 1, fetching=True), SkillActivity("two"), SkillActivity("one")],
+        )
 
     def test_install_includes_survive_update_and_pin(self) -> None:
         repo = self.root / "upstream"
