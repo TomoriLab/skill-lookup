@@ -92,15 +92,19 @@ skill-lookup update
 
 `install` and `update` pin exact Git commit SHAs and SHA-256 content trees in `skills.lock.json`, disable Git hooks/submodules/symlinks during fetch, enforce HTTPS and optional `SKILL_LOOKUP_TRUSTED_SOURCES`, block Trojan Source and Unicode Tag (`U+E0000`–`U+E007F`) smuggling, detect capability escalation (rug pulls) across updates, and require `--allow-scripts` for skills containing executable scripts.
 
-### Install humanize-korean for Codex
+### Include shared files and directories
 
 ```sh
-skill-lookup install https://github.com/epoko77-ai/im-not-ai.git --path codex/skills/humanize-korean --ref main --allow-scripts
-skill-lookup verify humanize-korean
-skill-lookup humanize-korean
+skill-lookup install ./collection --path skills/demo \
+  --include shared/guides=references \
+  --include templates/report.md=templates/report.md
+skill-lookup update demo
+skill-lookup verify demo
 ```
 
-For this GitHub source and path, the CLI packages the shared references and runtime scripts before auditing and hashing them. It does not run the upstream installer. Review the scripts before allowing them. Run `skill-lookup update humanize-korean` to follow `main`. When running the Python scripts, use `python3 -B` to keep bytecode caches out of the verified tree.
+Repeat `--include SOURCE=DEST` for resources outside the skill directory. Resolve `SOURCE` from the repository or local source root and `DEST` from the staged skill. Use relative paths with forward slashes. An explicit mapping can replace a regular file, including a placeholder. Existing directories, overlapping destinations, links, parent traversal, Git metadata and overwriting the root `SKILL.md` are rejected.
+
+The CLI audits and hashes the assembled tree before installation. Scripts still require `--allow-scripts`. The local lockfile records mappings for updates and version pins. To change the mappings, reinstall with the complete new list. Without `--include`, installation copies just the selected skill.
 
 ## Agent Profiles & Meta-Skill Bootstrap
 

@@ -311,6 +311,14 @@ async def lookup(
 def install_skill(
     source: Annotated[str, typer.Argument(help="Git URL or local path")],
     path: Annotated[str | None, typer.Option("--path", help="Skill path inside repository")] = None,
+    includes: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--include",
+            metavar="SOURCE=DEST",
+            help="Copy a repository file or directory into the skill. Repeatable.",
+        ),
+    ] = None,
     name: Annotated[
         str | None, typer.Option("--name", help="Override installed skill name")
     ] = None,
@@ -333,6 +341,7 @@ def install_skill(
     locked, report = _manager().install(
         source,
         skill_path=path,
+        includes=includes or (),
         name=name,
         ref=ref,
         pin=pin,

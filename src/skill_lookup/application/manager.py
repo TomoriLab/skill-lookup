@@ -1,6 +1,7 @@
 """Skill installation, update, version pinning, verification and remote search."""
 
 import os
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, NamedTuple
@@ -20,6 +21,7 @@ from skill_lookup.domain.security import (
     validate_source_url,
 )
 from skill_lookup.domain.skills import Skill, SkillQuery
+from skill_lookup.infrastructure.includes import stage_includes
 from skill_lookup.infrastructure.lockfile import LockfileStore
 from skill_lookup.infrastructure.profiles import ProfileStore
 lazy from skill_lookup.infrastructure.git import fetch_git_source
@@ -94,41 +96,6 @@ def _copy_skill_tree(source_dir: Path, destination: Path) -> None:
         symlinks=True,
         ignore=shutil.ignore_patterns(".git"),
     )
-
-
-def _stage_humanize_korean(checkout: Path, staged: Path) -> None:
-    """Assemble im-not-ai's standalone Codex layout without running its installer."""
-    # Git checks out the references link as text. Never resolve a path from that text.
-    marker = staged / "references"
-    if (
-        marker.is_symlink()
-        or not marker.is_file()
-        or marker.read_bytes() != b"../../../skills/humanize-korean/references"
-    ):
-        raise ValueError("Unexpected humanize-korean references layout")
-    marker.unlink()
-    _copy_skill_tree(checkout / "skills/humanize-korean/references", marker)
-
-    # Replace repository-relative launchers and include only install.sh's runtime modules.
-    scripts = staged / "scripts"
-    if scripts.is_symlink() or not scripts.is_dir():
-        raise ValueError("Unexpected humanize-korean scripts layout")
-    for filename in (
-        "prepare_monolith_input.py",
-        "reassemble_chunks.py",
-        "verify_change_rate.py",
-        "verify_gates.py",
-        "restore_modality.py",
-        "strip_injected_commas.py",
-        "sanitize_text.py",
-        "checks.py",
-        "console.py",
-        "lexical_layer.py",
-    ):
-        target = scripts / filename
-        if target.is_symlink() or target.is_dir():
-            raise ValueError(f"Unexpected humanize-korean script target: {filename}")
-        shutil.copy2(checkout / "scripts" / filename, target)
 
 
 def _locate_skill_dir(checkout_dir: Path, skill_path: str | None) -> tuple[Path, str]:
@@ -231,6 +198,7 @@ class SkillManager:
         source: str,
         *,
         skill_path: str | None = None,
+        includes: Sequence[str] = (),
         name: str | None = None,
         ref: str | None = None,
         pin: bool = False,
@@ -264,6 +232,7 @@ class SkillManager:
                 commit=commit,
                 resolved_ref=resolved_ref,
                 skill_path=skill_path,
+                includes=tuple(includes),
                 name=name,
                 pin=pin,
                 allow_scripts=allow_scripts,
@@ -285,6 +254,7 @@ class SkillManager:
         commit: str,
         resolved_ref: str,
         skill_path: str | None,
+        includes: tuple[str, ...],
         name: str | None,
         pin: bool,
         allow_scripts: bool,
@@ -297,11 +267,7 @@ class SkillManager:
         src_skill_dir, rel_skill_path = _locate_skill_dir(checkout_dir, skill_path)
         staged_skill = stage_root / f"skill-{os.getpid()}-{id(src_skill_dir)}"
         _copy_skill_tree(src_skill_dir, staged_skill)
-        if (
-            source_url.removesuffix(".git") == "https://github.com/epoko77-ai/im-not-ai"
-            and rel_skill_path == "codex/skills/humanize-korean"
-        ):
-            _stage_humanize_korean(checkout_dir, staged_skill)
+        stage_includes(checkout_dir, staged_skill, includes)
 
         tree_sha256, files, report = hash_and_audit_skill(staged_skill)
         _enforce_audit(report, allow_scripts=allow_scripts, trust=trust)
@@ -337,6 +303,7 @@ class SkillManager:
             name=skill_name,
             source_url=source_url,
             skill_path=rel_skill_path,
+            includes=includes,
             ref=resolved_ref,
             commit=commit,
             pinned=pin,
@@ -402,6 +369,7 @@ class SkillManager:
                         commit=commit,
                         resolved_ref=resolved_ref,
                         skill_path=None if entry.skill_path == "." else entry.skill_path,
+                        includes=entry.includes,
                         name=entry.name,
                         pin=entry.pinned,
                         allow_scripts=allow_scripts or entry.has_scripts,
@@ -432,6 +400,7 @@ class SkillManager:
             updated, _ = self.install(
                 entry.source_url,
                 skill_path=None if entry.skill_path == "." else entry.skill_path,
+                includes=entry.includes,
                 name=entry.name,
                 ref=ref,
                 pin=True,
@@ -440,19 +409,7 @@ class SkillManager:
                 force=True,
             )
             return updated
-        updated = LockedSkill(
-            name=entry.name,
-            source_url=entry.source_url,
-            skill_path=entry.skill_path,
-            ref=entry.ref,
-            commit=entry.commit,
-            pinned=not unpin,
-            tree_sha256=entry.tree_sha256,
-            files=entry.files,
-            installed_at=entry.installed_at,
-            updated_at=_utc_now(),
-            has_scripts=entry.has_scripts,
-        )
+        updated = replace(entry, pinned=not unpin, updated_at=_utc_now())
         lockfile.skills[name] = updated
         self.lockfile_store.save(lockfile)
         return updated

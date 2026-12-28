@@ -1,9 +1,7 @@
-import os
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
 
 from skill_lookup.application.manager import SecurityBlockError, SkillManager
 from skill_lookup.domain.security import validate_source_url
@@ -113,79 +111,102 @@ class SkillManagementTests(TestCase):
         locked, _ = self.manager.install(str(pipe_dir), trust=True)
         self.assertEqual(locked.name, "piped")
 
-    def test_codex_humanize_korean_installs_and_refreshes_shared_runtime(self) -> None:
+    def test_install_includes_survive_update_and_pin(self) -> None:
         repo = self.root / "upstream"
-        _init_skill_repo(repo)
-        path = "codex/skills/humanize-korean"
-        source = "https://github.com/epoko77-ai/im-not-ai.git"
-        package = repo / path
-        (package / "scripts").mkdir(parents=True)
-        (package / "SKILL.md").write_text("---\nname: humanize-korean\n---\n", encoding="utf-8")
-        # Git with core.symlinks=false writes the link target as a plain file.
-        marker = package / "references"
-        marker.write_text("../../../skills/humanize-korean/references", encoding="utf-8")
-        refs = repo / "skills/humanize-korean/references"
-        refs.mkdir(parents=True)
-        guide = refs / "quick-rules.md"
+        _init_skill_repo(repo, extra_file=("guides", "placeholder"))
+        guide = repo / "docs/shared/guide.md"
+        worker = repo / "tools/worker.py"
+        guide.parent.mkdir(parents=True)
+        worker.parent.mkdir()
         guide.write_text("original", encoding="utf-8")
-        (repo / "scripts").mkdir()
-        for script in (
-            "prepare_monolith_input",
-            "reassemble_chunks",
-            "verify_change_rate",
-            "verify_gates",
-            "restore_modality",
-            "strip_injected_commas",
-            "sanitize_text",
-            "checks",
-            "console",
-            "lexical_layer",
-            "unrelated",
-        ):
-            (repo / f"scripts/{script}.py").write_text("# runtime\n", encoding="utf-8")
-        (package / "scripts/verify_gates.py").write_text("# wrapper\n", encoding="utf-8")
+        worker.write_text("# original\n", encoding="utf-8")
+        (repo / "tools/other.py").write_text("# unrelated\n", encoding="utf-8")
         _git(repo, "add", ".")
-        _git(repo, "commit", "-m", "Codex bundle")
+        _git(repo, "commit", "-m", "v1")
+        _git(repo, "tag", "v1")
 
-        # Route the exact production URL to a local repository and forbid network fallback.
-        env = {
-            "GIT_ALLOW_PROTOCOL": "file",
-            "GIT_CONFIG_COUNT": "1",
-            "GIT_CONFIG_KEY_0": f"url.{repo.as_uri()}.insteadOf",
-            "GIT_CONFIG_VALUE_0": source,
-        }
-        with patch.dict(os.environ, env):
-            with self.assertRaisesRegex(SecurityBlockError, "--allow-scripts"):
-                self.manager.install(source, skill_path=path)
-            entry, _ = self.manager.install(source, skill_path=path, allow_scripts=True)
-            installed = self.store / entry.name
-            self.assertTrue((installed / "references").is_dir())
-            self.assertIn("references/quick-rules.md", entry.files)
-            self.assertIn("scripts/checks.py", entry.files)
-            self.assertNotIn("scripts/unrelated.py", entry.files)
-            runtime = installed / "scripts/verify_gates.py"
-            self.assertEqual(runtime.read_text(), "# runtime\n")
-            self.assertTrue(self.manager.verify([entry.name])[0].ok)
+        includes = ["docs/shared=guides", "tools/worker.py=scripts/worker.py"]
+        installed = self.store / "demo"
+        with self.assertRaisesRegex(SecurityBlockError, "--allow-scripts"):
+            self.manager.install(str(repo), skill_path="skills/demo", includes=includes)
+        self.assertFalse(installed.exists())
+        entry, _ = self.manager.install(
+            str(repo), skill_path="skills/demo", includes=includes, allow_scripts=True
+        )
+        self.assertEqual(set(entry.files), {"SKILL.md", "guides/guide.md", "scripts/worker.py"})
+        self.assertEqual(self.manager.list_skills()[0].includes, tuple(includes))
+        self.assertEqual(self.manager.pin("demo").includes, tuple(includes))
+        self.assertEqual(self.manager.pin("demo", unpin=True).includes, tuple(includes))
 
-            guide.write_text("updated", encoding="utf-8")
-            (repo / "scripts/verify_gates.py").write_text("# updated\n", encoding="utf-8")
-            _git(repo, "commit", "-am", "Update shared files")
-            self.manager.update([entry.name])
-            self.assertEqual(runtime.read_text(), "# updated\n")
-            self.assertEqual((installed / "references/quick-rules.md").read_text(), "updated")
-            good = self.manager.list_skills()[0]
-            self.assertEqual(good.commit, _git(repo, "rev-parse", "HEAD"))
+        guide.write_text("updated", encoding="utf-8")
+        worker.write_text("# updated\n", encoding="utf-8")
+        _git(repo, "commit", "-am", "v2")
+        self.manager.update(["demo"])
+        updated = self.manager.list_skills()[0]
+        self.assertEqual(updated.includes, tuple(includes))
+        self.assertEqual((installed / "guides/guide.md").read_text(), "updated")
+        self.assertEqual((installed / "scripts/worker.py").read_text(), "# updated\n")
 
-            guide.write_text("invalid \u202e text", encoding="utf-8")
-            _git(repo, "commit", "-am", "Invalid guide")
-            with self.assertRaisesRegex(SecurityBlockError, "hidden-unicode"):
-                self.manager.update([entry.name])
-            marker.write_text("../../../../outside", encoding="utf-8")
-            _git(repo, "commit", "-am", "Unknown reference layout")
-            with self.assertRaisesRegex(ValueError, "references"):
-                self.manager.update([entry.name])
-            self.assertEqual(self.manager.list_skills()[0].commit, good.commit)
-            self.assertTrue(self.manager.verify([entry.name])[0].ok)
+        guide.write_text("invalid \u202e text", encoding="utf-8")
+        _git(repo, "commit", "-am", "Invalid guide")
+        with self.assertRaisesRegex(SecurityBlockError, "hidden-unicode"):
+            self.manager.update(["demo"])
+        self.assertEqual(self.manager.list_skills()[0], updated)
+        self.assertTrue(self.manager.verify(["demo"])[0].ok)
+
+        rolled = self.manager.pin("demo", ref="v1")
+        self.assertEqual(rolled.includes, tuple(includes))
+        self.assertEqual((installed / "guides/guide.md").read_text(), "original")
+        self.assertEqual((installed / "scripts/worker.py").read_text(), "# original\n")
+        self.assertTrue(self.manager.verify(["demo"])[0].ok)
+
+    def _local_include_source(self) -> tuple[Path, Path]:
+        repo = self.root / "source"
+        skill = repo / "skills/demo"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: demo\n---\n", encoding="utf-8")
+        (repo / "docs").mkdir()
+        (repo / "docs/guide.md").write_text("guide", encoding="utf-8")
+        outside = self.root / "outside.md"
+        outside.write_text("outside", encoding="utf-8")
+        return repo, outside
+
+    def test_install_rejects_unsafe_or_overlapping_includes(self) -> None:
+        repo, outside = self._local_include_source()
+        (repo / "nested/.git").mkdir(parents=True)
+        (repo / "nested/.git/config").write_text("metadata", encoding="utf-8")
+        for includes in (
+            ["docs/guide.md"],
+            ["../outside.md=guide.md"],
+            [f"{outside}=guide.md"],
+            ["docs/guide.md=../outside.md"],
+            [f"docs/guide.md={outside}"],
+            ["nested/.git/config=config"],
+            ["nested=metadata"],
+            ["docs/guide.md=.git/config"],
+            ["docs/guide.md=SKILL.md"],
+            ["docs/guide.md=guide.md", "docs/guide.md=guide.md"],
+            ["docs=guides", "docs/guide.md=guides/extra.md"],
+            ["docs/guide.md=guides/extra.md", "docs=guides"],
+        ):
+            with self.subTest(includes=includes), self.assertRaises(ValueError):
+                self.manager.install(str(repo), skill_path="skills/demo", includes=includes)
+        self.assertEqual(outside.read_text(), "outside")
+        self.assertEqual(self.manager.list_skills(), [])
+
+    def test_install_rejects_include_symlink_escapes(self) -> None:
+        repo, outside = self._local_include_source()
+        (repo / "docs/link.md").symlink_to(outside)
+        for mapping in ("docs/link.md=guide.md", "docs=guides"):
+            with self.subTest(mapping=mapping), self.assertRaises(ValueError):
+                self.manager.install(str(repo), skill_path="skills/demo", includes=[mapping])
+
+        (repo / "skills/demo/guides").symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.manager.install(
+                str(repo), skill_path="skills/demo", includes=["docs/guide.md=guides/outside.md"]
+            )
+        self.assertEqual(outside.read_text(), "outside")
 
     def test_git_install_search_verify_pin_update_and_remove_lifecycle(self) -> None:
         repo = self.root / "remote-repo"
@@ -201,6 +222,7 @@ class SkillManagementTests(TestCase):
         # Install from git repo
         locked, _ = self.manager.install(str(repo), skill_path="skills/demo")
         self.assertEqual(locked.commit, first_commit)
+        self.assertEqual(locked.includes, ())
         self.assertEqual(len(self.manager.list_skills()), 1)
 
         # Verify clean tree

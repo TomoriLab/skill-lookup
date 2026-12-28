@@ -57,6 +57,7 @@ try:
     locked, report = manager.install(
         "https://github.com/TomoriLab/example.git",
         skill_path="skills/clang",
+        includes=("shared/guides=references",),
         pin=True,
         verify_signature=False,
     )
@@ -75,7 +76,7 @@ audit_results = manager.audit(["clang"])
 
 ### Key Methods
 
-- `install(source, *, skill_path=None, name=None, ref=None, pin=False, allow_scripts=False, trust=False, force=False, verify_signature=False) -> tuple[LockedSkill, AuditReport]`
+- `install(source, *, skill_path=None, includes=(), name=None, ref=None, pin=False, allow_scripts=False, trust=False, force=False, verify_signature=False) -> tuple[LockedSkill, AuditReport]`
 - `update(names=(), *, force=False, allow_scripts=False, trust=False) -> list[tuple[str, str]]`
 - `pin(name, *, ref=None, unpin=False) -> LockedSkill`
 - `remove(name) -> None`
