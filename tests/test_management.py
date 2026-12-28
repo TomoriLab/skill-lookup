@@ -111,6 +111,103 @@ class SkillManagementTests(TestCase):
         locked, _ = self.manager.install(str(pipe_dir), trust=True)
         self.assertEqual(locked.name, "piped")
 
+    def test_install_includes_survive_update_and_pin(self) -> None:
+        repo = self.root / "upstream"
+        _init_skill_repo(repo, extra_file=("guides", "placeholder"))
+        guide = repo / "docs/shared/guide.md"
+        worker = repo / "tools/worker.py"
+        guide.parent.mkdir(parents=True)
+        worker.parent.mkdir()
+        guide.write_text("original", encoding="utf-8")
+        worker.write_text("# original\n", encoding="utf-8")
+        (repo / "tools/other.py").write_text("# unrelated\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "v1")
+        _git(repo, "tag", "v1")
+
+        includes = ["docs/shared=guides", "tools/worker.py=scripts/worker.py"]
+        installed = self.store / "demo"
+        with self.assertRaisesRegex(SecurityBlockError, "--allow-scripts"):
+            self.manager.install(str(repo), skill_path="skills/demo", includes=includes)
+        self.assertFalse(installed.exists())
+        entry, _ = self.manager.install(
+            str(repo), skill_path="skills/demo", includes=includes, allow_scripts=True
+        )
+        self.assertEqual(set(entry.files), {"SKILL.md", "guides/guide.md", "scripts/worker.py"})
+        self.assertEqual(self.manager.list_skills()[0].includes, tuple(includes))
+        self.assertEqual(self.manager.pin("demo").includes, tuple(includes))
+        self.assertEqual(self.manager.pin("demo", unpin=True).includes, tuple(includes))
+
+        guide.write_text("updated", encoding="utf-8")
+        worker.write_text("# updated\n", encoding="utf-8")
+        _git(repo, "commit", "-am", "v2")
+        self.manager.update(["demo"])
+        updated = self.manager.list_skills()[0]
+        self.assertEqual(updated.includes, tuple(includes))
+        self.assertEqual((installed / "guides/guide.md").read_text(), "updated")
+        self.assertEqual((installed / "scripts/worker.py").read_text(), "# updated\n")
+
+        guide.write_text("invalid \u202e text", encoding="utf-8")
+        _git(repo, "commit", "-am", "Invalid guide")
+        with self.assertRaisesRegex(SecurityBlockError, "hidden-unicode"):
+            self.manager.update(["demo"])
+        self.assertEqual(self.manager.list_skills()[0], updated)
+        self.assertTrue(self.manager.verify(["demo"])[0].ok)
+
+        rolled = self.manager.pin("demo", ref="v1")
+        self.assertEqual(rolled.includes, tuple(includes))
+        self.assertEqual((installed / "guides/guide.md").read_text(), "original")
+        self.assertEqual((installed / "scripts/worker.py").read_text(), "# original\n")
+        self.assertTrue(self.manager.verify(["demo"])[0].ok)
+
+    def _local_include_source(self) -> tuple[Path, Path]:
+        repo = self.root / "source"
+        skill = repo / "skills/demo"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: demo\n---\n", encoding="utf-8")
+        (repo / "docs").mkdir()
+        (repo / "docs/guide.md").write_text("guide", encoding="utf-8")
+        outside = self.root / "outside.md"
+        outside.write_text("outside", encoding="utf-8")
+        return repo, outside
+
+    def test_install_rejects_unsafe_or_overlapping_includes(self) -> None:
+        repo, outside = self._local_include_source()
+        (repo / "nested/.git").mkdir(parents=True)
+        (repo / "nested/.git/config").write_text("metadata", encoding="utf-8")
+        for includes in (
+            ["docs/guide.md"],
+            ["../outside.md=guide.md"],
+            [f"{outside}=guide.md"],
+            ["docs/guide.md=../outside.md"],
+            [f"docs/guide.md={outside}"],
+            ["nested/.git/config=config"],
+            ["nested=metadata"],
+            ["docs/guide.md=.git/config"],
+            ["docs/guide.md=SKILL.md"],
+            ["docs/guide.md=guide.md", "docs/guide.md=guide.md"],
+            ["docs=guides", "docs/guide.md=guides/extra.md"],
+            ["docs/guide.md=guides/extra.md", "docs=guides"],
+        ):
+            with self.subTest(includes=includes), self.assertRaises(ValueError):
+                self.manager.install(str(repo), skill_path="skills/demo", includes=includes)
+        self.assertEqual(outside.read_text(), "outside")
+        self.assertEqual(self.manager.list_skills(), [])
+
+    def test_install_rejects_include_symlink_escapes(self) -> None:
+        repo, outside = self._local_include_source()
+        (repo / "docs/link.md").symlink_to(outside)
+        for mapping in ("docs/link.md=guide.md", "docs=guides"):
+            with self.subTest(mapping=mapping), self.assertRaises(ValueError):
+                self.manager.install(str(repo), skill_path="skills/demo", includes=[mapping])
+
+        (repo / "skills/demo/guides").symlink_to(self.root, target_is_directory=True)
+        with self.assertRaises(ValueError):
+            self.manager.install(
+                str(repo), skill_path="skills/demo", includes=["docs/guide.md=guides/outside.md"]
+            )
+        self.assertEqual(outside.read_text(), "outside")
+
     def test_git_install_search_verify_pin_update_and_remove_lifecycle(self) -> None:
         repo = self.root / "remote-repo"
         first_commit = _init_skill_repo(repo, skill_body="v1\n")
@@ -125,6 +222,7 @@ class SkillManagementTests(TestCase):
         # Install from git repo
         locked, _ = self.manager.install(str(repo), skill_path="skills/demo")
         self.assertEqual(locked.commit, first_commit)
+        self.assertEqual(locked.includes, ())
         self.assertEqual(len(self.manager.list_skills()), 1)
 
         # Verify clean tree

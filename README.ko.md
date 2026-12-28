@@ -100,6 +100,20 @@ skill-lookup update
 
 `install`과 `update`는 Git 훅·서브모듈·심볼릭 링크를 끈 상태로 체크아웃하고, 정확한 커밋 SHA와 SHA-256 트리 해시를 `skills.lock.json`에 기록한다. 설치 전 정적 감사로 Trojan Source·유니코드 태그(`U+E0000`–`U+E007F`)·파이프 실행·자격 증명 접근·업데이트 시 권한 상승(러그풀)을 차단하며, 실행 스크립트가 포함된 스킬은 `--allow-scripts`를 명시해야 한다.
 
+### 공용 파일과 디렉터리 포함하기
+
+```sh
+skill-lookup install ./collection --path skills/demo \
+  --include shared/guides=references \
+  --include templates/report.md=templates/report.md
+skill-lookup update demo
+skill-lookup verify demo
+```
+
+스킬 폴더 밖의 자료는 `--include SOURCE=DEST`로 지정한다. 여러 번 지정할 수 있다. `SOURCE`는 저장소나 로컬 원본의 루트를 기준으로 하고 `DEST`는 설치할 스킬 폴더를 기준으로 한다. 두 경로 모두 슬래시로 구분한 상대 경로를 쓴다. 설치용 복사본에서 일반 파일을 교체할 수 있다. 기존 디렉터리나 루트의 `SKILL.md`를 덮어쓰거나 대상 경로가 서로 겹치면 설치를 중단한다. 링크를 따라가거나 상위 경로와 Git 메타데이터를 지정할 수 없다.
+
+CLI는 자료를 모두 모은 뒤 보안 검사와 해시 계산을 수행한다. 스크립트를 포함하려면 `--allow-scripts`가 필요하다. 업데이트와 버전 고정에는 잠금 파일에 기록한 경로를 재사용한다. 구성을 바꾸려면 원하는 경로를 모두 지정해 다시 설치한다. `--include`를 생략하면 선택한 스킬 폴더만 설치한다.
+
 ## 에이전트 프로파일 및 메타 스킬 부트스트랩
 
 ```sh

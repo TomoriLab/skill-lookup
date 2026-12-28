@@ -71,6 +71,27 @@ class LookupCLI(unittest.TestCase):
                 self.assertEqual(output.returncode, 0)
         self.assertIn("--target", self.lookup("load", "-h").stdout)
 
+    def test_install_includes_are_reused_by_update(self) -> None:
+        source = self.home / "bundle"
+        self.document(source / "tools/demo/SKILL.md", "---\nname: demo\n---\nExample\n")
+        self.document(source / "common/guide.md", "# Guide\n")
+        note = self.document(source / "notes.md", "old\n")
+        self.lookup(
+            "install",
+            str(source),
+            "--path",
+            "tools/demo",
+            "--include",
+            "common=docs",
+            "--include",
+            "notes.md=extras/notes.md",
+        )
+        self.assertEqual(self.lookup("demo/docs/guide.md").stdout, "# Guide\n")
+        note.write_text("updated\n", encoding="utf-8")
+        self.lookup("update", "demo")
+        self.assertEqual(self.lookup("demo/extras/notes.md").stdout, "updated\n")
+        self.assertIn("ok", self.lookup("verify", "demo").stdout)
+
     def test_usage_errors_have_no_data_or_traceback(self) -> None:
         for args in (
             ("--compact", "cc"),

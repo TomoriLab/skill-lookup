@@ -25,6 +25,7 @@ class LockedSkillData(TypedDict, total=False):
     capabilities: list[str]
     allowed_tools: list[str]
     description_sha256: str
+    includes: list[str]
 
 
 class LockfileData(TypedDict):
@@ -51,6 +52,7 @@ class LockedSkill:
         capabilities: Sorted inferred capability tags recorded at install/update time.
         allowed_tools: Tools declared via ``allowed-tools`` in ``SKILL.md``.
         description_sha256: SHA-256 digest of the ``SKILL.md`` description field.
+        includes: Repository-to-skill resource mappings reused for updates.
     """
 
     name: str
@@ -67,9 +69,10 @@ class LockedSkill:
     capabilities: tuple[str, ...] = ()
     allowed_tools: tuple[str, ...] = ()
     description_sha256: str = ""
+    includes: tuple[str, ...] = ()
 
     def to_dict(self) -> LockedSkillData:
-        return {
+        data: LockedSkillData = {
             "name": self.name,
             "source_url": self.source_url,
             "skill_path": self.skill_path,
@@ -85,9 +88,15 @@ class LockedSkill:
             "allowed_tools": list(self.allowed_tools),
             "description_sha256": self.description_sha256,
         }
+        if self.includes:
+            data["includes"] = list(self.includes)
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, object]) -> LockedSkill:
+        includes = data.get("includes", [])
+        if not isinstance(includes, list) or not all(isinstance(item, str) for item in includes):
+            raise ValueError("Expected a list of include mappings in skills.lock.json")
         raw_files = data.get("files")
         files_map = (
             {str(k): str(v) for k, v in raw_files.items()} if isinstance(raw_files, Mapping) else {}
@@ -111,6 +120,7 @@ class LockedSkill:
             capabilities=caps,
             allowed_tools=tools,
             description_sha256=str(data.get("description_sha256", "")),
+            includes=tuple(includes),
         )
 
 
