@@ -100,6 +100,16 @@ skill-lookup update
 
 `install`과 `update`는 Git 훅·서브모듈·심볼릭 링크를 끈 상태로 체크아웃하고, 정확한 커밋 SHA와 SHA-256 트리 해시를 `skills.lock.json`에 기록한다. 설치 전 정적 감사로 Trojan Source·유니코드 태그(`U+E0000`–`U+E007F`)·파이프 실행·자격 증명 접근·업데이트 시 권한 상승(러그풀)을 차단하며, 실행 스크립트가 포함된 스킬은 `--allow-scripts`를 명시해야 한다.
 
+### Codex용 humanize-korean 설치
+
+```sh
+skill-lookup install https://github.com/epoko77-ai/im-not-ai.git --path codex/skills/humanize-korean --ref main --allow-scripts
+skill-lookup verify humanize-korean
+skill-lookup humanize-korean
+```
+
+이 GitHub 저장소와 경로에서 설치하면 CLI가 공용 참조 자료와 실행 스크립트를 모은 뒤 보안 검사와 해시 계산을 수행한다. 원본 설치 스크립트는 실행하지 않는다. 스크립트 내용을 확인한 뒤 설치를 허용한다. `skill-lookup update humanize-korean`으로 `main`의 변경 사항을 반영한다. Python 스크립트는 `python3 -B`로 실행하면 검증 대상 폴더에 바이트코드 캐시가 생기지 않는다.
+
 ## 에이전트 프로파일 및 메타 스킬 부트스트랩
 
 ```sh

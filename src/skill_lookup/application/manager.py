@@ -96,6 +96,41 @@ def _copy_skill_tree(source_dir: Path, destination: Path) -> None:
     )
 
 
+def _stage_humanize_korean(checkout: Path, staged: Path) -> None:
+    """Assemble im-not-ai's standalone Codex layout without running its installer."""
+    # Git checks out the references link as text. Never resolve a path from that text.
+    marker = staged / "references"
+    if (
+        marker.is_symlink()
+        or not marker.is_file()
+        or marker.read_bytes() != b"../../../skills/humanize-korean/references"
+    ):
+        raise ValueError("Unexpected humanize-korean references layout")
+    marker.unlink()
+    _copy_skill_tree(checkout / "skills/humanize-korean/references", marker)
+
+    # Replace repository-relative launchers and include only install.sh's runtime modules.
+    scripts = staged / "scripts"
+    if scripts.is_symlink() or not scripts.is_dir():
+        raise ValueError("Unexpected humanize-korean scripts layout")
+    for filename in (
+        "prepare_monolith_input.py",
+        "reassemble_chunks.py",
+        "verify_change_rate.py",
+        "verify_gates.py",
+        "restore_modality.py",
+        "strip_injected_commas.py",
+        "sanitize_text.py",
+        "checks.py",
+        "console.py",
+        "lexical_layer.py",
+    ):
+        target = scripts / filename
+        if target.is_symlink() or target.is_dir():
+            raise ValueError(f"Unexpected humanize-korean script target: {filename}")
+        shutil.copy2(checkout / "scripts" / filename, target)
+
+
 def _locate_skill_dir(checkout_dir: Path, skill_path: str | None) -> tuple[Path, str]:
     if skill_path:
         cleaned = skill_path.strip().strip("/")
@@ -262,6 +297,11 @@ class SkillManager:
         src_skill_dir, rel_skill_path = _locate_skill_dir(checkout_dir, skill_path)
         staged_skill = stage_root / f"skill-{os.getpid()}-{id(src_skill_dir)}"
         _copy_skill_tree(src_skill_dir, staged_skill)
+        if (
+            source_url.removesuffix(".git") == "https://github.com/epoko77-ai/im-not-ai"
+            and rel_skill_path == "codex/skills/humanize-korean"
+        ):
+            _stage_humanize_korean(checkout_dir, staged_skill)
 
         tree_sha256, files, report = hash_and_audit_skill(staged_skill)
         _enforce_audit(report, allow_scripts=allow_scripts, trust=trust)

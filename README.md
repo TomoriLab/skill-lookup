@@ -92,6 +92,16 @@ skill-lookup update
 
 `install` and `update` pin exact Git commit SHAs and SHA-256 content trees in `skills.lock.json`, disable Git hooks/submodules/symlinks during fetch, enforce HTTPS and optional `SKILL_LOOKUP_TRUSTED_SOURCES`, block Trojan Source and Unicode Tag (`U+E0000`–`U+E007F`) smuggling, detect capability escalation (rug pulls) across updates, and require `--allow-scripts` for skills containing executable scripts.
 
+### Install humanize-korean for Codex
+
+```sh
+skill-lookup install https://github.com/epoko77-ai/im-not-ai.git --path codex/skills/humanize-korean --ref main --allow-scripts
+skill-lookup verify humanize-korean
+skill-lookup humanize-korean
+```
+
+For this GitHub source and path, the CLI packages the shared references and runtime scripts before auditing and hashing them. It does not run the upstream installer. Review the scripts before allowing them. Run `skill-lookup update humanize-korean` to follow `main`. When running the Python scripts, use `python3 -B` to keep bytecode caches out of the verified tree.
+
 ## Agent Profiles & Meta-Skill Bootstrap
 
 ```sh

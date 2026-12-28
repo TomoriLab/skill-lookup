@@ -1,7 +1,9 @@
+import os
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
 from skill_lookup.application.manager import SecurityBlockError, SkillManager
 from skill_lookup.domain.security import validate_source_url
@@ -110,6 +112,80 @@ class SkillManagementTests(TestCase):
             self.manager.install(str(pipe_dir))
         locked, _ = self.manager.install(str(pipe_dir), trust=True)
         self.assertEqual(locked.name, "piped")
+
+    def test_codex_humanize_korean_installs_and_refreshes_shared_runtime(self) -> None:
+        repo = self.root / "upstream"
+        _init_skill_repo(repo)
+        path = "codex/skills/humanize-korean"
+        source = "https://github.com/epoko77-ai/im-not-ai.git"
+        package = repo / path
+        (package / "scripts").mkdir(parents=True)
+        (package / "SKILL.md").write_text("---\nname: humanize-korean\n---\n", encoding="utf-8")
+        # Git with core.symlinks=false writes the link target as a plain file.
+        marker = package / "references"
+        marker.write_text("../../../skills/humanize-korean/references", encoding="utf-8")
+        refs = repo / "skills/humanize-korean/references"
+        refs.mkdir(parents=True)
+        guide = refs / "quick-rules.md"
+        guide.write_text("original", encoding="utf-8")
+        (repo / "scripts").mkdir()
+        for script in (
+            "prepare_monolith_input",
+            "reassemble_chunks",
+            "verify_change_rate",
+            "verify_gates",
+            "restore_modality",
+            "strip_injected_commas",
+            "sanitize_text",
+            "checks",
+            "console",
+            "lexical_layer",
+            "unrelated",
+        ):
+            (repo / f"scripts/{script}.py").write_text("# runtime\n", encoding="utf-8")
+        (package / "scripts/verify_gates.py").write_text("# wrapper\n", encoding="utf-8")
+        _git(repo, "add", ".")
+        _git(repo, "commit", "-m", "Codex bundle")
+
+        # Route the exact production URL to a local repository and forbid network fallback.
+        env = {
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"url.{repo.as_uri()}.insteadOf",
+            "GIT_CONFIG_VALUE_0": source,
+        }
+        with patch.dict(os.environ, env):
+            with self.assertRaisesRegex(SecurityBlockError, "--allow-scripts"):
+                self.manager.install(source, skill_path=path)
+            entry, _ = self.manager.install(source, skill_path=path, allow_scripts=True)
+            installed = self.store / entry.name
+            self.assertTrue((installed / "references").is_dir())
+            self.assertIn("references/quick-rules.md", entry.files)
+            self.assertIn("scripts/checks.py", entry.files)
+            self.assertNotIn("scripts/unrelated.py", entry.files)
+            runtime = installed / "scripts/verify_gates.py"
+            self.assertEqual(runtime.read_text(), "# runtime\n")
+            self.assertTrue(self.manager.verify([entry.name])[0].ok)
+
+            guide.write_text("updated", encoding="utf-8")
+            (repo / "scripts/verify_gates.py").write_text("# updated\n", encoding="utf-8")
+            _git(repo, "commit", "-am", "Update shared files")
+            self.manager.update([entry.name])
+            self.assertEqual(runtime.read_text(), "# updated\n")
+            self.assertEqual((installed / "references/quick-rules.md").read_text(), "updated")
+            good = self.manager.list_skills()[0]
+            self.assertEqual(good.commit, _git(repo, "rev-parse", "HEAD"))
+
+            guide.write_text("invalid \u202e text", encoding="utf-8")
+            _git(repo, "commit", "-am", "Invalid guide")
+            with self.assertRaisesRegex(SecurityBlockError, "hidden-unicode"):
+                self.manager.update([entry.name])
+            marker.write_text("../../../../outside", encoding="utf-8")
+            _git(repo, "commit", "-am", "Unknown reference layout")
+            with self.assertRaisesRegex(ValueError, "references"):
+                self.manager.update([entry.name])
+            self.assertEqual(self.manager.list_skills()[0].commit, good.commit)
+            self.assertTrue(self.manager.verify([entry.name])[0].ok)
 
     def test_git_install_search_verify_pin_update_and_remove_lifecycle(self) -> None:
         repo = self.root / "remote-repo"
