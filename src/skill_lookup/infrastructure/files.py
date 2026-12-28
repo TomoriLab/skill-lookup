@@ -39,17 +39,15 @@ class OpenDocument:
 
 class SkillFiles:
     ignored_directories = frozenset({".git", "__pycache__", "node_modules"})
+    writing_core = "ko-writing-core/SKILL.md"
     optional_writing_skill = "humanize-korean/SKILL.md"
-    aliases = frozendict(
-        {
-            "ko-writing": (
-                "effective-writing/SKILL.md",
-                "effective-writing/references/base-writing.md",
-                "ai-slop-thresher/SKILL.md",
-                optional_writing_skill,
-            )
-        }
+    writing_guides = (
+        "effective-writing/SKILL.md",
+        "effective-writing/references/base-writing.md",
+        "ai-slop-thresher/SKILL.md",
+        optional_writing_skill,
     )
+    aliases = frozenset({"ko-writing", "ko-writing-full"})
 
     def __init__(
         self,
@@ -73,24 +71,41 @@ class SkillFiles:
             )
         )
 
+    def _source_path(self, name: str) -> Path:
+        path = Path(name).expanduser()
+        if path.is_absolute():
+            return path
+        return next(
+            (candidate for base in self.roots if (candidate := base / path).exists()),
+            self.root / path,
+        )
+
+    def _expand(self, argument: str, *, search: bool) -> Iterator[tuple[str, Path]]:
+        if argument not in self.aliases:
+            yield argument, self._source_path(argument)
+            return
+
+        include_available = False
+        if argument == "ko-writing":
+            core = self._source_path(self.writing_core)
+            if core.is_file():
+                yield self.writing_core, core
+                if not search:
+                    return
+                # Search and saved results also depend on deferred guides when installed.
+                include_available = True
+
+        for name in self.writing_guides:
+            path = self._source_path(name)
+            if (include_available or name == self.optional_writing_skill) and not path.exists():
+                continue
+            yield name, path
+
     def resolve(self, arguments: Iterable[str], *, search: bool = False) -> dict[Path, str]:
         # Resolve the full bundle before printing, including any missing references.
         sources: dict[Path, str] = {}
         for argument in arguments:
-            for name in self.aliases.get(argument, (argument,)):
-                path = Path(name).expanduser()
-                if not path.is_absolute():
-                    path = next(
-                        (candidate for base in self.roots if (candidate := base / path).exists()),
-                        self.root / path,
-                    )
-                # Preserve the original bundle on installations without im-not-ai.
-                if (
-                    argument == "ko-writing"
-                    and name == self.optional_writing_skill
-                    and not path.exists()
-                ):
-                    continue
+            for name, path in self._expand(argument, search=search):
                 if not search and path.is_dir():
                     path = path / "SKILL.md"
                 path = path.resolve(strict=True)

@@ -26,6 +26,7 @@ class ResultMemoryCLI(unittest.TestCase):
             "USERPROFILE": str(self.home),
             "CODEX_HOME": str(self.skills.parent),
             "XDG_CACHE_HOME": str(self.home / "cache"),
+            "XDG_DATA_HOME": str(self.home / ".local" / "share"),
             "PYTHONIOENCODING": "utf-8",
         }
         binary = os.environ.get("SKILL_LOOKUP_BIN")
@@ -262,6 +263,20 @@ class ResultMemoryCLI(unittest.TestCase):
         self.assert_miss(self.key)
         self.remember("--skill", "ko-writing")
         humanize.unlink()
+        self.assert_miss(self.key)
+
+    def test_ko_writing_tracks_core_and_deferred_guides(self) -> None:
+        core = self.skills / "ko-writing-core/SKILL.md"
+        core.parent.mkdir()
+        core.write_text("Short guide\n", encoding="utf-8")
+        self.remember("--skill", "ko-writing")
+        self.assert_hit()
+        core.write_text("New guide\n", encoding="utf-8")
+        self.assert_miss(self.key)
+        self.remember("--skill", "ko-writing")
+        extra = self.skills / "ai-slop-thresher/SKILL.md"
+        extra.parent.mkdir()
+        extra.write_text("Editing\n", encoding="utf-8")
         self.assert_miss(self.key)
 
     def test_symlink_outside_repository_cannot_replace_a_declared_file(self) -> None:

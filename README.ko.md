@@ -15,7 +15,7 @@ skill-lookup --help
 
 가상환경에서 pip를 쓴다면 `python -m pip install skill-lookup`으로 설치한다.
 
-**0.2.3**에서 `--find`와 `--search`에 `--json` 출력을, 내장 `pi`·`choco-pi` 에이전트 프로파일을, 조회 옵션과 관리 명령을 함께 보여 주는 통합 `skill-lookup -h`를 추가했다. 이전 버전에서는 `--find`, `--compact`, `--limit`, `--version`과 비동기 API를 추가했다. `ko-writing`은 설치된 `humanize-korean`도 함께 읽는다.
+**0.2.3**에서 `--find`와 `--search`에 `--json` 출력을, 내장 `pi`·`choco-pi` 에이전트 프로파일을, 조회 옵션과 관리 명령을 함께 보여 주는 통합 `skill-lookup -h`를 추가했다. 이전 버전에서는 `--find`, `--compact`, `--limit`, `--version`과 비동기 API를 추가했다.
 
 ```sh
 uv tool install --python 3.15 --force git+https://github.com/TomoriLab/skill-lookup.git@main
@@ -56,8 +56,6 @@ skill-lookup ko-writing clang dynamic-linking
 skill-lookup clang clang/references/flags.md
 ```
 
-`ko-writing`은 설치된 `effective-writing`과 그 기본 글쓰기 가이드, `ai-slop-thresher`를 묶어 읽는 별칭이다. [im-not-ai](https://github.com/epoko77-ai/im-not-ai)의 Codex 스킬 `humanize-korean`이 있으면 함께 읽는다. 이 파일을 추가하거나 수정하거나 삭제하면 `ko-writing`을 입력으로 등록한 결과는 더 이상 조회되지 않는다.
-
 스킬 파일이 바뀌면 다음 조회에서 캐시가 갱신된다. `skill-lookup --status clang`으로 캐시 사용 여부를 확인할 수 있다.
 
 절 제목을 알면 `--section`으로 그 절과 하위 절을 읽는다(여러 번 지정 가능). 먼저 `--toc`로 제목과 대략적인 토큰 수를 확인하고, 필요하면 `--max-tokens`로 출력 예산을 제한한다. 제목을 모르면 `--search`로 해당 스킬 안에서 검색한다.
@@ -69,6 +67,22 @@ skill-lookup --max-tokens 400 clang
 skill-lookup --search 'RUNPATH' dynamic-linking
 skill-lookup --compact --search 'RUNPATH' dynamic-linking
 ```
+
+### 한국어 글쓰기
+
+현재 저장소의 CLI에서 [ko-writing-core](https://github.com/TomoriLab/skills/tree/main/skills/ko-writing-core)를 설치하면 일반 답변에는 짧은 지침만 읽는다. PyPI에 배포된 0.2.3은 기존 번들을 읽는다. 설치 후 `skill-lookup --toc ko-writing`으로 어떤 지침을 읽는지 확인한다.
+
+```sh
+skill-lookup install https://github.com/TomoriLab/skills.git --path skills/ko-writing-core --pin
+skill-lookup verify ko-writing-core
+skill-lookup ko-writing
+skill-lookup --section "Citation integrity" effective-writing/references/base-writing.md
+skill-lookup ko-writing-full
+```
+
+특정 규칙이 필요하면 해당 절만 조회한다. 문서 작성이나 윤문에는 핵심 지침이 안내하는 자료를 추가로 읽는다. 핵심 스킬을 설치하지 않으면 `ko-writing`은 기존처럼 전체 번들을 읽는다.
+
+`ko-writing-full`은 핵심 스킬 설치 여부와 관계없이 기존 번들을 읽는다. `effective-writing`과 기본 가이드, `ai-slop-thresher`가 필요하며 [humanize-korean](https://github.com/epoko77-ai/im-not-ai)이 설치돼 있으면 함께 읽는다. 각 스킬은 별도로 설치한다. `ko-writing`으로 검색하거나 결과를 저장할 때는 설치된 상세 가이드도 포함한다. 구성 파일을 추가·수정·삭제하면 이 번들에 의존하는 저장 결과는 무효화된다.
 
 ## 스킬 관리 및 공급망 방어
 

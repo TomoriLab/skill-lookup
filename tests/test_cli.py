@@ -137,6 +137,39 @@ class LookupCLI(unittest.TestCase):
         self.require_trigram()
         self.assertIn("Humanize", self.lookup("--search", "primary", "ko-writing").stdout)
 
+    def test_ko_writing_defers_long_guides_until_explicitly_requested(self) -> None:
+        store = self.home / ".local/share/skill-lookup/skills"
+        self.document(store / "ko-writing-core/SKILL.md", "# Core\nbrief\n")
+        self.document(self.skills / "clang/SKILL.md", "clang\n")
+        self.document(self.skills / "effective-writing/SKILL.md", "writing\n")
+        self.document(self.skills / "effective-writing/references/base-writing.md", "base\n")
+        self.document(self.skills / "ai-slop-thresher/SKILL.md", "thresh\n")
+        self.document(self.shared / "humanize-korean/SKILL.md", "rewrite\n")
+
+        result = self.lookup("--status", "ko-writing", "clang", "ko-writing-core")
+        self.assertEqual(result.stdout, "# Core\nbrief\nclang\n")
+        self.assertEqual(len(result.stderr.splitlines()), 2)
+        self.assertEqual(self.lookup("--section", "Core", "ko-writing").stdout, "# Core\nbrief\n")
+        self.assertEqual(
+            self.lookup("ko-writing-full", "humanize-korean").stdout,
+            "writing\nbase\nthresh\nrewrite\n",
+        )
+        self.require_trigram()
+        for term in ("brief", "rewrite", "thresh"):
+            self.assertIn(term, self.lookup("--search", term, "ko-writing").stdout)
+
+    def test_ko_writing_core_works_without_full_bundle(self) -> None:
+        self.document(self.shared / "ko-writing-core/SKILL.md", "# Core\nbrief\n")
+        self.assertEqual(self.lookup("ko-writing").stdout, "# Core\nbrief\n")
+        result = self.lookup("ko-writing-full", check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.document(self.skills / "effective-writing/SKILL.md", "writing\n")
+        self.document(self.skills / "effective-writing/references/base-writing.md", "base\n")
+        self.document(self.skills / "ai-slop-thresher/SKILL.md", "thresh\n")
+        self.assertEqual(self.lookup("ko-writing-full").stdout, "writing\nbase\nthresh\n")
+
     def test_bom_on_first_heading_in_cached_document(self) -> None:
         self.document(self.skills / "notes/SKILL.md", "\ufeff# First\nneedle\n")
         self.lookup("notes")
@@ -251,6 +284,7 @@ class LookupCLI(unittest.TestCase):
             (self.shared / "demo", "shadowed"),
             (self.shared / "vendor/demo", "nested"),
             (self.shared / "ko-writing", "reserved"),
+            (self.shared / "ko-writing-full", "reserved full"),
             (self.skills / ".system/tool", "bundled"),
         ):
             body = (
@@ -258,12 +292,15 @@ class LookupCLI(unittest.TestCase):
             )
             self.document(folder / "SKILL.md", body)
             contents.append(body)
-        rows = self.lookup("--compact", "--find", "example").stdout.splitlines()
+        rows = self.lookup(
+            "--compact", "--limit", str(len(contents)), "--find", "example"
+        ).stdout.splitlines()
         targets = [line.split("\t")[0] for line in rows]
         self.assertIn("demo", targets)
         self.assertIn("vendor/demo", targets)
         self.assertIn(".system/tool", targets)
         self.assertNotIn("ko-writing", targets)
+        self.assertNotIn("ko-writing-full", targets)
         self.assertCountEqual([self.lookup(target).stdout for target in targets], contents)
 
     def test_compact_targets_use_resolved_home_and_skill_roots(self) -> None:
