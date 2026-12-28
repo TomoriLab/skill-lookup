@@ -68,22 +68,6 @@ skill-lookup --search 'RUNPATH' dynamic-linking
 skill-lookup --compact --search 'RUNPATH' dynamic-linking
 ```
 
-### 한국어 글쓰기
-
-현재 저장소의 CLI에서 [ko-writing-core](https://github.com/TomoriLab/skills/tree/main/skills/ko-writing-core)를 설치하면 일반 답변에는 짧은 지침만 읽는다. PyPI에 배포된 0.2.3은 기존 번들을 읽는다. 설치 후 `skill-lookup --toc ko-writing`으로 어떤 지침을 읽는지 확인한다.
-
-```sh
-skill-lookup install https://github.com/TomoriLab/skills.git --path skills/ko-writing-core --pin
-skill-lookup verify ko-writing-core
-skill-lookup ko-writing
-skill-lookup --section "Citation integrity" effective-writing/references/base-writing.md
-skill-lookup ko-writing-full
-```
-
-특정 규칙이 필요하면 해당 절만 조회한다. 문서 작성이나 윤문에는 핵심 지침이 안내하는 자료를 추가로 읽는다. 핵심 스킬을 설치하지 않으면 `ko-writing`은 기존처럼 전체 번들을 읽는다.
-
-`ko-writing-full`은 핵심 스킬 설치 여부와 관계없이 기존 번들을 읽는다. `effective-writing`과 기본 가이드, `ai-slop-thresher`가 필요하며 [humanize-korean](https://github.com/epoko77-ai/im-not-ai)이 설치돼 있으면 함께 읽는다. 각 스킬은 별도로 설치한다. `ko-writing`으로 검색하거나 결과를 저장할 때는 설치된 상세 가이드도 포함한다. 구성 파일을 추가·수정·삭제하면 이 번들에 의존하는 저장 결과는 무효화된다.
-
 ## 스킬 관리 및 공급망 방어
 
 ```sh
