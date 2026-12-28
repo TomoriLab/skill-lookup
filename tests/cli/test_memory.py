@@ -25,6 +25,7 @@ class ResultMemoryCLI(unittest.TestCase):
             "HOME": str(self.home),
             "USERPROFILE": str(self.home),
             "CODEX_HOME": str(self.skills.parent),
+            "SKILL_LOOKUP_DIRS": "",
             "XDG_CACHE_HOME": str(self.home / "cache"),
             "XDG_DATA_HOME": str(self.home / ".local" / "share"),
             "PYTHONIOENCODING": "utf-8",
@@ -228,55 +229,51 @@ class ResultMemoryCLI(unittest.TestCase):
         self.assert_miss("--search", "observation")
         self.assert_miss(self.key)
 
-    def test_ko_writing_alias_tracks_writing_references_alongside_technical_skill(self) -> None:
-        for name in (
-            "effective-writing/SKILL.md",
-            "ai-slop-thresher/SKILL.md",
-            "effective-writing/references/base-writing.md",
-        ):
+    def configure_toolkit(self, *, summary_only: bool = False) -> None:
+        paths = ["guide/SKILL.md", "guide/references/base.md", "tips/SKILL.md"]
+        summary = "summary/SKILL.md"
+        bundle = {"paths": paths, "prefer": summary, "optional": ["extra/SKILL.md"]}
+        config = self.home / ".local/share/skill-lookup/aliases.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"toolkit": bundle}), encoding="utf-8")
+        for name in [summary] if summary_only else paths:
             document = self.skills / name
             document.parent.mkdir(parents=True, exist_ok=True)
-            document.write_text("Writing rules\n", encoding="utf-8")
-        self.remember("--skill", "ko-writing")
+            document.write_text("Guide\n", encoding="utf-8")
+
+    def test_alias_tracks_references_alongside_another_skill(self) -> None:
+        self.configure_toolkit()
+        self.remember("--skill", "toolkit")
         self.assert_hit()
-        base = self.skills / "effective-writing/references/base-writing.md"
-        base.write_text("Updated rules\n", encoding="utf-8")
+        base = self.skills / "guide/references/base.md"
+        base.write_text("Updated guide\n", encoding="utf-8")
         self.assert_miss(self.key)
 
-    def test_ko_writing_tracks_humanize_korean_install_edits_and_removal(self) -> None:
-        for name in (
-            "effective-writing/SKILL.md",
-            "ai-slop-thresher/SKILL.md",
-            "effective-writing/references/base-writing.md",
-        ):
-            document = self.skills / name
-            document.parent.mkdir(parents=True, exist_ok=True)
-            document.write_text("Writing rules\n", encoding="utf-8")
-        self.remember("--skill", "ko-writing")
-        humanize = self.skills / "humanize-korean/SKILL.md"
-        humanize.parent.mkdir()
-        humanize.write_text("Korean editing\n", encoding="utf-8")
-        self.assert_miss(self.key)
-        self.remember("--skill", "ko-writing")
-        self.assert_hit()
-        humanize.write_text("Changed rules\n", encoding="utf-8")
-        self.assert_miss(self.key)
-        self.remember("--skill", "ko-writing")
-        humanize.unlink()
-        self.assert_miss(self.key)
-
-    def test_ko_writing_tracks_core_and_deferred_guides(self) -> None:
-        core = self.skills / "ko-writing-core/SKILL.md"
-        core.parent.mkdir()
-        core.write_text("Short guide\n", encoding="utf-8")
-        self.remember("--skill", "ko-writing")
-        self.assert_hit()
-        core.write_text("New guide\n", encoding="utf-8")
-        self.assert_miss(self.key)
-        self.remember("--skill", "ko-writing")
-        extra = self.skills / "ai-slop-thresher/SKILL.md"
+    def test_alias_tracks_optional_document_install_edits_and_removal(self) -> None:
+        self.configure_toolkit()
+        self.remember("--skill", "toolkit")
+        extra = self.skills / "extra/SKILL.md"
         extra.parent.mkdir()
-        extra.write_text("Editing\n", encoding="utf-8")
+        extra.write_text("Extra guide\n", encoding="utf-8")
+        self.assert_miss(self.key)
+        self.remember("--skill", "toolkit")
+        self.assert_hit()
+        extra.write_text("Changed guide\n", encoding="utf-8")
+        self.assert_miss(self.key)
+        self.remember("--skill", "toolkit")
+        extra.unlink()
+        self.assert_miss(self.key)
+
+    def test_alias_tracks_preferred_and_deferred_guides(self) -> None:
+        self.configure_toolkit(summary_only=True)
+        self.remember("--skill", "toolkit")
+        self.assert_hit()
+        (self.skills / "summary/SKILL.md").write_text("New summary\n", encoding="utf-8")
+        self.assert_miss(self.key)
+        self.remember("--skill", "toolkit")
+        tips = self.skills / "tips/SKILL.md"
+        tips.parent.mkdir()
+        tips.write_text("Tips\n", encoding="utf-8")
         self.assert_miss(self.key)
 
     def test_symlink_outside_repository_cannot_replace_a_declared_file(self) -> None:

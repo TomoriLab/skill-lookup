@@ -2,82 +2,53 @@
 
 import os
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, NamedTuple
+lazy import hashlib
 lazy import json
 lazy import shutil
 lazy import tempfile
-lazy from collections.abc import Sequence
-lazy from concurrent.futures import ThreadPoolExecutor
+lazy from collections.abc import Callable, Sequence
 
+from skill_lookup.application.management import (
+    BootstrapState,
+    BootstrapStatus,
+    MigrationReport,
+    RemoteSkill,
+    SecurityBlockError,
+    SkillActivity,
+    TargetScope,
+    VerificationResult,
+    VerificationStatus,
+    utc_now,
+)
 from skill_lookup.domain.lockfile import LockedSkill, hash_skill_tree
-from skill_lookup.domain.metaskill import META_SKILL_NAME, meta_skill_digest, render_meta_skill
 from skill_lookup.domain.profiles import AgentProfile
-from skill_lookup.domain.security import (
+from skill_lookup.infrastructure.lockfile import LockfileStore
+from skill_lookup.infrastructure.profiles import ProfileStore
+lazy from skill_lookup.application.management.batch import map_skills
+lazy from skill_lookup.application.management.installation import install_from_checkout
+lazy from skill_lookup.domain.metaskill import META_SKILL_NAME, meta_skill_digest, render_meta_skill
+lazy from skill_lookup.domain.security import (
     AuditReport,
     audit_skill_directory,
     hash_and_audit_skill,
     validate_source_url,
 )
-from skill_lookup.domain.skills import Skill, SkillQuery
-from skill_lookup.infrastructure.includes import stage_includes
-from skill_lookup.infrastructure.lockfile import LockfileStore
-from skill_lookup.infrastructure.profiles import ProfileStore
+lazy from skill_lookup.domain.skills import Skill, SkillQuery
 lazy from skill_lookup.infrastructure.git import fetch_git_source
 
-type VerificationStatus = Literal["ok", "missing-directory", "tampered"]
-type TargetScope = Literal["agents", "gemini", "claude", "codex", "pi", "choco-pi", "all"]
-type BootstrapState = Literal["up-to-date", "outdated", "missing"]
-
-
-class BootstrapStatus(NamedTuple):
-    """Meta-skill installation state for a single agent profile directory."""
-
-    target_dir: str
-    state: BootstrapState
-    extra_skills: int
-
-
-class SecurityBlockError(ValueError):
-    """Raised when a skill fails supply-chain security or rug-pull policy checks."""
-
-    def __init__(self, message: str, report: AuditReport) -> None:
-        super().__init__(message)
-        self.report = report
-
-
-class VerificationResult(NamedTuple):
-    """Integrity verification outcome comparing disk contents against ``skills.lock.json``."""
-
-    name: str
-    ok: bool
-    status: VerificationStatus
-    modified: tuple[str, ...] = ()
-    missing: tuple[str, ...] = ()
-    extra: tuple[str, ...] = ()
-
-
-class RemoteSkill(NamedTuple):
-    """Skill metadata discovered in a remote Git repository or local directory."""
-
-    name: str
-    skill_path: str
-    description: str
-
-
-class MigrationReport(NamedTuple):
-    """Summary of a legacy ``~/.agents/skills`` migration run."""
-
-    moved: tuple[str, ...]
-    imported_lock: tuple[str, ...]
-    removed_symlinks: tuple[str, ...]
-    skipped: tuple[str, ...]
-    dry_run: bool
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+__all__ = [
+    "BootstrapState",
+    "BootstrapStatus",
+    "MigrationReport",
+    "RemoteSkill",
+    "SecurityBlockError",
+    "SkillActivity",
+    "SkillManager",
+    "TargetScope",
+    "VerificationResult",
+    "VerificationStatus",
+]
 
 
 def _trusted_sources_from_env() -> tuple[str, ...]:
@@ -87,87 +58,6 @@ def _trusted_sources_from_env() -> tuple[str, ...]:
 
 def _is_git_repo_dir(path: Path) -> bool:
     return (path / ".git").exists()
-
-
-def _copy_skill_tree(source_dir: Path, destination: Path) -> None:
-    shutil.copytree(
-        source_dir,
-        destination,
-        symlinks=True,
-        ignore=shutil.ignore_patterns(".git"),
-    )
-
-
-def _locate_skill_dir(checkout_dir: Path, skill_path: str | None) -> tuple[Path, str]:
-    if skill_path:
-        cleaned = skill_path.strip().strip("/")
-        candidate = (checkout_dir / cleaned).resolve()
-        if not candidate.is_relative_to(checkout_dir.resolve()):
-            raise ValueError(f"Skill path escapes repository root: {skill_path}")
-        if candidate.is_file() and candidate.name == "SKILL.md":
-            candidate = candidate.parent
-        if not (candidate / "SKILL.md").is_file():
-            raise ValueError(f"No SKILL.md found at '{skill_path}'")
-        rel = candidate.relative_to(checkout_dir.resolve()).as_posix()
-        return candidate, rel
-
-    if (checkout_dir / "SKILL.md").is_file():
-        return checkout_dir, "."
-
-    found = sorted(checkout_dir.rglob("SKILL.md"))
-    found = [p for p in found if ".git" not in p.parts]
-    if len(found) == 1:
-        parent = found[0].parent
-        return parent, parent.relative_to(checkout_dir).as_posix()
-    if not found:
-        raise ValueError("No SKILL.md found in source")
-    choices = ", ".join(p.parent.relative_to(checkout_dir).as_posix() for p in found[:5])
-    raise ValueError(
-        f"Multiple skills found ({len(found)}). Specify --path (e.g. {choices}) "
-        "or use 'skill-lookup search'."
-    )
-
-
-def _read_skill_name(skill_dir: Path, fallback: str) -> str:
-    skill_md = skill_dir / "SKILL.md"
-    with skill_md.open("r", encoding="utf-8", errors="replace") as stream:
-        skill = Skill.from_lines(skill_md, stream)
-    return skill.name.strip() or fallback
-
-
-def _enforce_audit(report: AuditReport, *, allow_scripts: bool, trust: bool) -> None:
-    if report.blocked:
-        details = "; ".join(f"[{f.code}] {f.path}: {f.message}" for f in report.critical)
-        raise SecurityBlockError(f"Blocked by critical security findings: {details}", report)
-    if report.high and not trust:
-        details = "; ".join(f"[{f.code}] {f.path}: {f.message}" for f in report.high)
-        raise SecurityBlockError(
-            f"Blocked by high-risk findings (pass --trust to override): {details}", report
-        )
-    if report.has_scripts and not allow_scripts:
-        raise SecurityBlockError(
-            "Skill contains executable scripts. Pass --allow-scripts to allow installation.",
-            report,
-        )
-
-
-def _atomic_replace_dir(staged: Path, target: Path) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    backup = target.parent / f".{target.name}.backup-{os.getpid()}"
-    if backup.exists():
-        shutil.rmtree(backup)
-    had_existing = target.exists()
-    if had_existing:
-        os.replace(target, backup)
-    try:
-        shutil.move(str(staged), str(target))
-    except Exception:
-        if had_existing and backup.exists() and not target.exists():
-            os.replace(backup, target)
-        raise
-    else:
-        if backup.exists():
-            shutil.rmtree(backup)
 
 
 class SkillManager:
@@ -185,8 +75,12 @@ class SkillManager:
         *,
         profiles_path: Path | None = None,
         trusted_sources: tuple[str, ...] | None = None,
+        progress: Callable[[int, int], None] | None = None,
+        activity: Callable[[SkillActivity], None] | None = None,
     ) -> None:
         self.store = store
+        self._progress = progress
+        self._activity = activity
         self.lockfile_store = LockfileStore(lockfile_path or store.parent / "skills.lock.json")
         self.profile_store = ProfileStore(profiles_path or store.parent / "profiles.json")
         self.trusted_sources = (
@@ -226,7 +120,8 @@ class SkillManager:
                 commit = fetched.commit
                 resolved_ref = fetched.ref
 
-            locked, report = self._install_from_checkout(
+            locked, report = install_from_checkout(
+                self.store,
                 checkout_dir,
                 source_url=validated,
                 commit=commit,
@@ -246,78 +141,6 @@ class SkillManager:
             self.lockfile_store.save(lockfile)
             return locked, report
 
-    def _install_from_checkout(
-        self,
-        checkout_dir: Path,
-        *,
-        source_url: str,
-        commit: str,
-        resolved_ref: str,
-        skill_path: str | None,
-        includes: tuple[str, ...],
-        name: str | None,
-        pin: bool,
-        allow_scripts: bool,
-        trust: bool,
-        force: bool,
-        existing: LockedSkill | None,
-        stage_root: Path,
-        existing_skills: dict[str, LockedSkill] | None = None,
-    ) -> tuple[LockedSkill, AuditReport]:
-        src_skill_dir, rel_skill_path = _locate_skill_dir(checkout_dir, skill_path)
-        staged_skill = stage_root / f"skill-{os.getpid()}-{id(src_skill_dir)}"
-        _copy_skill_tree(src_skill_dir, staged_skill)
-        stage_includes(checkout_dir, staged_skill, includes)
-
-        tree_sha256, files, report = hash_and_audit_skill(staged_skill)
-        _enforce_audit(report, allow_scripts=allow_scripts, trust=trust)
-
-        skill_name = name or _read_skill_name(staged_skill, src_skill_dir.name)
-        if "/" in skill_name or "\\" in skill_name or skill_name in {".", ".."}:
-            raise ValueError(f"Invalid skill name: {skill_name}")
-
-        if existing is None and existing_skills is not None:
-            existing = existing_skills.get(skill_name)
-
-        if existing is not None and not trust:
-            added_caps = sorted(set(report.capabilities) - set(existing.capabilities))
-            added_tools = sorted(set(report.allowed_tools) - set(existing.allowed_tools))
-            if added_caps or added_tools:
-                diff_parts = [f"+cap:{c}" for c in added_caps] + [f"+tool:{t}" for t in added_tools]
-                raise SecurityBlockError(
-                    f"Capability escalation (potential rug pull) detected on '{existing.name}': "
-                    f"{', '.join(diff_parts)}. Pass --trust to approve.",
-                    report,
-                )
-
-        target_dir = self.store / skill_name
-        if target_dir.exists() and not force and existing is None:
-            raise ValueError(
-                f"Skill directory '{target_dir}' already exists. Pass --force to overwrite."
-            )
-
-        _atomic_replace_dir(staged_skill, target_dir)
-
-        now = _utc_now()
-        locked = LockedSkill(
-            name=skill_name,
-            source_url=source_url,
-            skill_path=rel_skill_path,
-            includes=includes,
-            ref=resolved_ref,
-            commit=commit,
-            pinned=pin,
-            tree_sha256=tree_sha256,
-            files=files,
-            installed_at=existing.installed_at if existing else now,
-            updated_at=now,
-            has_scripts=report.has_scripts,
-            capabilities=report.capabilities,
-            allowed_tools=report.allowed_tools,
-            description_sha256=report.description_sha256,
-        )
-        return locked, report
-
     def update(
         self,
         names: Sequence[str] = (),
@@ -330,6 +153,7 @@ class SkillManager:
         targets = list(names) if names else sorted(lockfile.skills)
         outcomes: dict[str, str] = {}
         grouped: dict[tuple[str, str], list[LockedSkill]] = {}
+        completed = 0
 
         for skill_name in targets:
             entry = lockfile.skills.get(skill_name)
@@ -337,9 +161,12 @@ class SkillManager:
                 raise ValueError(f"Managed skill not found in lockfile: {skill_name}")
             if entry.pinned and not force:
                 outcomes[skill_name] = f"skipped (pinned at {entry.commit[:12]})"
+                completed += 1
                 continue
             grouped.setdefault((entry.source_url, entry.ref), []).append(entry)
 
+        if self._progress and targets:
+            self._progress(completed, len(targets))
         changed = False
         for (source_url, ref), entries in grouped.items():
             validated = validate_source_url(
@@ -353,6 +180,10 @@ class SkillManager:
                     commit = "local"
                     resolved_ref = "local"
                 else:
+                    if self._activity:
+                        self._activity(
+                            SkillActivity(entries[0].name, len(entries) - 1, fetching=True)
+                        )
                     fetched = fetch_git_source(
                         validated,
                         stage_root / "repo",
@@ -363,7 +194,10 @@ class SkillManager:
                     resolved_ref = fetched.ref
 
                 for entry in entries:
-                    updated, _ = self._install_from_checkout(
+                    if self._activity:
+                        self._activity(SkillActivity(entry.name))
+                    updated, _ = install_from_checkout(
+                        self.store,
                         checkout_dir,
                         source_url=validated,
                         commit=commit,
@@ -386,6 +220,9 @@ class SkillManager:
                         outcomes[entry.name] = (
                             f"updated {entry.commit[:12]} -> {updated.commit[:12]}"
                         )
+                    completed += 1
+                    if self._progress:
+                        self._progress(completed, len(targets))
 
         if changed:
             self.lockfile_store.save(lockfile)
@@ -409,7 +246,7 @@ class SkillManager:
                 force=True,
             )
             return updated
-        updated = replace(entry, pinned=not unpin, updated_at=_utc_now())
+        updated = replace(entry, pinned=not unpin, updated_at=utc_now())
         lockfile.skills[name] = updated
         self.lockfile_store.save(lockfile)
         return updated
@@ -461,11 +298,13 @@ class SkillManager:
             if entry is None:
                 raise ValueError(f"Managed skill not found in lockfile: {skill_name}")
             entries.append(entry)
-        if len(entries) <= 1:
-            return [self._verify_one(entry) for entry in entries]
-        workers = min(8, os.cpu_count() or 4, len(entries))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            return list(pool.map(self._verify_one, entries))
+        return map_skills(
+            self._verify_one,
+            entries,
+            name=lambda entry: entry.name,
+            progress=self._progress,
+            activity=self._activity,
+        )
 
     def search_source(
         self, source: str, query: str = "", *, ref: str | None = None, trust: bool = False
@@ -550,7 +389,7 @@ class SkillManager:
 
         lockfile = self.lockfile_store.load()
         imported_lock: list[str] = []
-        now = _utc_now()
+        now = utc_now()
         to_import: list[Path] = []
         if self.store.is_dir():
             for entry in sorted(self.store.iterdir()):
@@ -592,11 +431,15 @@ class SkillManager:
                     description_sha256=report.description_sha256,
                 )
 
-            workers = min(8, os.cpu_count() or 4, len(to_import))
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                for built in pool.map(_build_entry, to_import):
-                    if built is not None:
-                        lockfile.skills[built.name] = built
+            for built in map_skills(
+                _build_entry,
+                to_import,
+                name=lambda entry: entry.name,
+                progress=self._progress,
+                activity=self._activity,
+            ):
+                if built is not None:
+                    lockfile.skills[built.name] = built
             self.lockfile_store.save(lockfile)
 
         return MigrationReport(
@@ -728,11 +571,13 @@ class SkillManager:
         def _audit_one(pair: tuple[str, Path]) -> tuple[str, AuditReport]:
             return pair[0], audit_skill_directory(pair[1])
 
-        if len(items) <= 1:
-            return [_audit_one(pair) for pair in items]
-        workers = min(8, os.cpu_count() or 4, len(items))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            return list(pool.map(_audit_one, items))
+        return map_skills(
+            _audit_one,
+            items,
+            name=lambda pair: pair[0] or pair[1].resolve().name or ".",
+            progress=self._progress,
+            activity=self._activity,
+        )
 
     def active_skills(
         self, *, target: str = "all", home: Path | None = None
@@ -766,8 +611,6 @@ class SkillManager:
             skill_file = directory / META_SKILL_NAME / "SKILL.md"
             if skill_file.is_file():
                 current = skill_file.read_text(encoding="utf-8", errors="replace")
-                import hashlib
-
                 if hashlib.sha256(current.encode("utf-8")).hexdigest() == expected_digest:
                     results.append((str(directory), "up-to-date"))
                     continue
@@ -787,8 +630,6 @@ class SkillManager:
         home: Path | None = None,
     ) -> list[BootstrapStatus]:
         """Report meta-skill status and count of non-meta skills in each agent directory."""
-        import hashlib
-
         base_home = home if home is not None else Path.home()
         expected_digest = meta_skill_digest(version)
         statuses: list[BootstrapStatus] = []

@@ -6,19 +6,20 @@ from collections.abc import Callable, Sequence
 from contextlib import suppress
 from pathlib import Path
 
-from skill_lookup.application.discovery import Discovery, DiscoveryReport
-from skill_lookup.application.documents import (
+from skill_lookup.infrastructure import skill_store
+from skill_lookup.infrastructure.cache import SQLiteCache
+from skill_lookup.infrastructure.files import SkillFiles
+lazy from skill_lookup.application.discovery import Discovery, DiscoveryReport
+lazy from skill_lookup.application.documents import (
     DocumentReader,
     LoadedDocument,
     PassageSearch,
     Reading,
     SearchResult,
 )
-from skill_lookup.domain.skills import SkillQuery
-from skill_lookup.infrastructure.cache import SQLiteCache
-from skill_lookup.infrastructure.files import SkillFiles
 lazy from skill_lookup.application.memory import ResultMemory
 lazy from skill_lookup.domain.memory import Dependencies, Memory
+lazy from skill_lookup.domain.skills import SkillQuery
 lazy from skill_lookup.infrastructure.fingerprints import RepositoryInputs
 lazy from skill_lookup.infrastructure.index import SQLitePassageIndex
 lazy from skill_lookup.infrastructure.memories import SQLiteMemoryStore
@@ -42,16 +43,10 @@ class AsyncSkillLookup:
     ) -> None:
         if max_concurrency < 1:
             raise InvalidRequest("max_concurrency must be positive")
-        custom_home = home is not None
+        store = skill_store(home)
         home = home if home is not None else Path.home()
         root = root or Path(os.environ.get("CODEX_HOME", home / ".codex")) / "skills"
         cache = Path(os.environ.get("XDG_CACHE_HOME", home / ".cache")).absolute()
-        data_home = (
-            home / ".local" / "share"
-            if custom_home
-            else Path(os.environ.get("XDG_DATA_HOME", home / ".local" / "share")).expanduser()
-        )
-        store = data_home / "skill-lookup" / "skills"
         if extra_roots is None:
             raw_dirs = os.environ.get("SKILL_LOOKUP_DIRS", "")
             extra_roots = tuple(Path(item) for item in raw_dirs.split(os.pathsep) if item.strip())

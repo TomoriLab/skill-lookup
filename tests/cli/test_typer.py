@@ -3,15 +3,25 @@
 from unittest import TestCase
 from unittest.mock import patch
 
+from typer.core import TyperGroup
+from typer.main import get_command
 from typer.testing import CliRunner
 
 from skill_lookup.api import AsyncSkillLookup
 from skill_lookup.application.discovery import DiscoveryReport
 from skill_lookup.application.documents import SearchResult
-from skill_lookup.cli import app, memory_app
+from skill_lookup.cli import app, manage_app, memory_app
+from skill_lookup.commands import MANAGE_COMMANDS, MEMORY_COMMANDS
 
 
 class TyperCommands(TestCase):
+    def test_dispatch_and_compact_paths_reserve_the_registered_commands(self) -> None:
+        for group, names in ((manage_app, MANAGE_COMMANDS), (memory_app, MEMORY_COMMANDS)):
+            command = get_command(group)
+            if not isinstance(command, TyperGroup):
+                self.fail("Expected a group of subcommands")
+            self.assertEqual(set(command.commands), names)
+
     def test_version_is_available_without_a_document(self) -> None:
         result = CliRunner().invoke(app, ["--version"])
         self.assertEqual(result.exit_code, 0)

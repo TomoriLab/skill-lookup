@@ -2,6 +2,7 @@ from pathlib import Path
 from unittest import TestCase
 
 from skill_lookup.domain.documents import Markdown
+from skill_lookup.domain.lockfile import LockedSkill, hash_skill_tree
 from skill_lookup.domain.memory import Dependencies
 from skill_lookup.domain.skills import Skill, SkillQuery
 
@@ -48,6 +49,11 @@ class SkillRules(TestCase):
 
 
 class DocumentRules(TestCase):
+    def test_budget_prefers_whole_lines_and_preserves_untruncated_text(self) -> None:
+        text = "abc\r\ndefghij\r\n"
+        self.assertEqual(Markdown.truncate_budget(text, 2).splitlines()[0:2], ["abc", ""])
+        self.assertEqual(Markdown.truncate_budget(text, 4), text)
+
     def test_sections_include_subsections_but_search_splits_them(self) -> None:
         text = "\ufeff# Main\nintro\n## Part\n~~~sh\n# Fake\n~~~\n# Next\ntail\n"
         document = Markdown(text)
@@ -65,6 +71,33 @@ class DocumentRules(TestCase):
         self.assertEqual(document.text, text)
         self.assertEqual(list(document.passages()), [("(preamble)", "intro"), ("Title", "body")])
         self.assertEqual(document.section("Title"), "# Title\r\nbody\r\n")
+
+
+class LockfileRules(TestCase):
+    def test_tree_hash_covers_empty_small_and_multi_block_files(self) -> None:
+        import hashlib
+        from tempfile import TemporaryDirectory
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root / "nested").mkdir()
+        expected = {}
+        for length in (0, 1, 65535, 65536, 65537, 524289):
+            name = f"nested/{length}.bin"
+            data = bytes(length)
+            (root / name).write_bytes(data)
+            expected[name] = hashlib.sha256(data).hexdigest()
+        manifest = "".join(f"{key}:{value}\n" for key, value in sorted(expected.items()))
+        tree, files = hash_skill_tree(root)
+        self.assertEqual(files, expected)
+        self.assertEqual(tree, hashlib.sha256(manifest.encode()).hexdigest())
+
+    def test_locked_skill_snapshots_the_supplied_file_mapping(self) -> None:
+        files = {"SKILL.md": "original"}
+        entry = LockedSkill("demo", "local", ".", "local", "local", False, "tree", files, "", "")
+        files.clear()
+        self.assertEqual(entry.files, {"SKILL.md": "original"})
+        self.assertIsInstance(entry.files, frozendict)
+        self.assertEqual(hash(entry), hash(LockedSkill.from_dict(entry.to_dict())))
 
 
 class DependencyRules(TestCase):

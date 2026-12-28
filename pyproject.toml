@@ -1,12 +1,14 @@
 [project]
 name = "skill-lookup"
-version = "0.2.3"
-description = "Find installed Codex skills, read Markdown sections and recall verified code locations."
+version = "0.3.0"
+description = "Find installed agent skills, read Markdown sections and recall verified code locations."
 readme = "README.md"
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
 requires-python = ">=3.15"
 dependencies = [
+    "rich>=13.8",
+    "tqdm>=4.67,<5",
     "typer>=0.28,<0.29",
 ]
 
@@ -21,7 +23,7 @@ requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
-source-include = ["README.ko.md", "tests/*.py", "uv.lock"]
+source-include = ["README.ko.md", "tests/**/*.py", "uv.lock"]
 
 [dependency-groups]
 dev = [

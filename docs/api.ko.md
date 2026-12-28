@@ -8,26 +8,23 @@ asyncio 이벤트 루프마다 `AsyncSkillLookup` 인스턴스를 하나 생성�
 
 ```python
 import asyncio
+import sys
+
 from skill_lookup.api import AsyncSkillLookup
 
 
-async def main() -> None:
+async def main(queries: list[str]) -> None:
     lookup = AsyncSkillLookup(max_concurrency=4)
-
-    # 다중 쿼리 검색 및 BM25F 부분 일치(--fuzzy) 폴백
-    reports = await lookup.find_many(["clang", "dynamic linking"], limit=3, fuzzy=True)
+    reports = await lookup.find_many(queries, limit=3, fuzzy=True)
     paths = [skill.location for report in reports for skill in report.skills]
-
-    # 점진적 공개: 토큰 힌트 포함 목차(--toc) 확인 후 필요한 절만 일괄 읽기
     if paths:
         toc = await lookup.read(paths[0], toc=True)
         print(toc[0].text)
+        preview = await lookup.read(paths[0], max_tokens=400)
+        print(preview[0].text)
 
-        sections = await lookup.read(paths[0], section=("Workflow", "Triggers"), max_tokens=400)
-        print(sections[0].text)
 
-
-asyncio.run(main())
+asyncio.run(main(sys.argv[1:]))
 ```
 
 ### 주요 메서드
@@ -43,35 +40,16 @@ asyncio.run(main())
 ## 2. 스킬 관리 및 공급망 보안 API (`skill_lookup.application.manager.SkillManager`)
 
 ```python
-from pathlib import Path
-from skill_lookup.application.manager import SecurityBlockError, SkillManager
+from skill_lookup.application.manager import SkillManager
+from skill_lookup.infrastructure import skill_store
 
-store = Path.home() / ".local" / "share" / "skill-lookup" / "skills"
-manager = SkillManager(store)
 
-# 에이전트 프로파일 동적 등록(경로 하드코딩 제거)
-manager.add_profile("cursor", "~/.cursor/skills")
-
-# 공급망 감사·커밋 SHA 고정·SHA-256 락파일 기록과 함께 설치
-try:
-    locked, report = manager.install(
-        "https://github.com/TomoriLab/example.git",
-        skill_path="skills/clang",
-        includes=("shared/guides=references",),
-        pin=True,
-        verify_signature=False,
-    )
+def install_and_check(source: str, skill_path: str) -> None:
+    manager = SkillManager(skill_store())
+    locked, report = manager.install(source, skill_path=skill_path, pin=True)
     print(locked.name, locked.commit[:12], locked.tree_sha256[:12])
-except SecurityBlockError as error:
-    print("차단됨:", error)
-
-# 필요할 때만 로딩하고 작업 후 언로딩
-manager.load_skills(["clang"], target="gemini")
-manager.unload_skills(["clang"], target="all")
-
-# 무결성 검증 및 독립 보안 감사
-verify_results = manager.verify()
-audit_results = manager.audit(["clang"])
+    print(manager.verify([locked.name]))
+    print(manager.audit([locked.name]))
 ```
 
 ### 주요 메서드

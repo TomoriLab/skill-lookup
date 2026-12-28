@@ -2,11 +2,11 @@
 
 [한국어](https://github.com/TomoriLab/skill-lookup/blob/main/README.ko.md) · [PyPI](https://pypi.org/project/skill-lookup/)
 
-`skill-lookup` searches installed Codex skills by name and description. Read the matching files or individual sections when you need them. You can also save repository findings locally and look them up while their declared inputs still match.
+`skill-lookup` searches installed agent skills by name and description. Read the matching files or individual sections when you need them. You can also save repository findings locally and look them up while their declared inputs still match.
 
 ## Install
 
-Version 0.2.3 requires Python 3.15 or later. Both standard and [free-threaded CPython](https://docs.python.org/3.15/howto/free-threading-python.html) are supported. Install the [PyPI package](https://pypi.org/project/skill-lookup/) with [uv](https://docs.astral.sh/uv/).
+Version 0.3.0 requires Python 3.15 or later. Both standard and [free-threaded CPython](https://docs.python.org/3.15/howto/free-threading-python.html) are supported. Install the [PyPI package](https://pypi.org/project/skill-lookup/) with [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv tool install --python 3.15 skill-lookup
@@ -15,7 +15,7 @@ skill-lookup --help
 
 To install with pip inside a virtual environment, run `python -m pip install skill-lookup`.
 
-**Version 0.2.3** adds `--json` output for `--find` and `--search`, built-in `pi` and `choco-pi` agent profiles, and a unified `skill-lookup -h` that lists lookup options and management commands together. Earlier releases added `--find`, `--compact`, `--limit`, `--version`, the async API and the optional `humanize-korean` integration.
+**Upgrading to 0.3.0** — Built-in aliases have been removed. If you used a name to read multiple documents, define it in [`aliases.json`](#optional-aliases) or pass the paths together. Interactive commands now use color when supported and show the current skill during batch operations. Redirected output keeps its existing format.
 
 ```sh
 uv tool install --python 3.15 --force git+https://github.com/TomoriLab/skill-lookup.git@main
@@ -28,18 +28,22 @@ If PowerShell cannot find the command, run `uv tool update-shell` and open a new
 
 ## Find a skill
 
+In a terminal, run `skill-lookup` or `skill-lookup -h` to see the command list. Results use color when supported. Set `NO_COLOR=1` to turn it off. Redirected output, `--compact`, `--json` and raw Markdown keep their plain formats.
+
+Set `QUERY` and `OTHER_QUERY` to your search terms. For `SKILL` in the examples below, use a path from the first column of a `--compact` result.
+
 ```sh
-skill-lookup --find "linux kernel"
-skill-lookup --compact --find "linker" --limit 3
-skill-lookup --compact --find "clang" --find "dynamic linking" --limit 2
-skill-lookup --find "build" .agents/skills
+skill-lookup --find "$QUERY"
+skill-lookup --compact --find "$QUERY" --limit 3
+skill-lookup --compact --find "$QUERY" --find "$OTHER_QUERY" --limit 2
+skill-lookup --find "$QUERY" .agents/skills
 ```
 
 By default, `--find` searches `$CODEX_HOME/skills` (usually `~/.codex/skills`), `SKILL_LOOKUP_DIRS` (path-separated environment variable), `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` (usually `~/.local/share/skill-lookup/skills`). Specify directories to search only those roots.
 
 If an agent auto-discovers `~/.agents/skills` and injects every skill into every prompt, move bulk skills to `~/.local/share/skill-lookup/skills` so they stay out of the system prompt while remaining searchable on demand via `skill-lookup`.
 
-All query terms must appear in the name or description. Exact names rank first. The default output contains up to five tab-separated rows with the name, absolute path to `SKILL.md` and a description excerpt. Discovery skips the document body. Add `--status` to see the number of scanned and cached skills on stderr.
+All query terms must appear in the name or description. Exact names rank first. By default, the CLI shows up to five results. When piped, each row contains the name, absolute path to `SKILL.md` and a description excerpt separated by tabs. Discovery skips the document body. Add `--status` to see the number of scanned and cached skills on stderr.
 
 With `--compact`, the first column is a reusable lookup path. The second is a short excerpt. When names collide, the path identifies the specific file.
 
@@ -49,41 +53,63 @@ Add `--json` to `--find` or `--search` for machine-readable output instead of ta
 
 ## Read a skill or section
 
+Pass skill names or Markdown paths in reading order. Each file appears once. Relative paths use the search order above. Use `--toc` to see headings and approximate token counts, then set `HEADING` to a title from the output. Repeat `--section` to read multiple sections.
+
 ```sh
-skill-lookup ko-writing clang dynamic-linking
-skill-lookup --toc clang
-skill-lookup --section 'Workflow' --section 'Triggers' clang
-skill-lookup --max-tokens 400 clang
-skill-lookup --search 'RUNPATH' dynamic-linking
-skill-lookup --compact --search 'RUNPATH' dynamic-linking
+skill-lookup --status "$SKILL"
+skill-lookup --toc "$SKILL"
+skill-lookup --section "$HEADING" "$SKILL"
+skill-lookup --max-tokens 400 "$SKILL"
+skill-lookup --search "$QUERY" "$SKILL"
+skill-lookup --compact --search "$QUERY" "$SKILL"
 ```
 
-Combine names and Markdown paths in reading order. Each file appears once. Relative names resolve under `$CODEX_HOME/skills`, `SKILL_LOOKUP_DIRS`, `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` in that order. Use `--toc` to inspect headings with approximate token counts before reading specific sections, repeat `--section` to read multiple sections in one call, or set `--max-tokens` to cap output size.
+`--max-tokens` estimates four characters per token for each file. If the first line exceeds the budget, the CLI cuts it at a complete grapheme. The truncation notice is separate.
+
+### Optional aliases
+
+There are no built-in aliases. To group documents under a name, create `$XDG_DATA_HOME/skill-lookup/aliases.json`. The default data home is `~/.local/share`. Set `paths` to a nonempty list of required paths. Use `optional` for paths to include when present. If the file named by `prefer` exists, a normal read returns only that file. Search and saved-result validation also include the other available paths.
+
+```json
+{
+  "<alias>": {
+    "paths": ["<required-path>"],
+    "optional": ["<optional-path>"],
+    "prefer": "<preferred-path>"
+  }
+}
+```
 
 ## Manage skills with supply-chain checks
 
+Set `SOURCE` to a repository URL or local directory, `SKILL_PATH` to the relative path within that source and `NAME` to the installed name.
+
 ```sh
 skill-lookup migrate --dry-run
-skill-lookup search https://github.com/TomoriLab/example.git "clang" --compact
-skill-lookup install https://github.com/TomoriLab/example.git --path skills/clang --pin
-skill-lookup load clang --target gemini
-skill-lookup unload --all
+skill-lookup search "$SOURCE" "$QUERY" --compact
+skill-lookup install "$SOURCE" --path "$SKILL_PATH" --pin
+skill-lookup load "$NAME" --target gemini
+skill-lookup unload "$NAME" --target gemini
 skill-lookup verify --compact
-skill-lookup audit --compact
+skill-lookup audit --json
 skill-lookup list --json
-skill-lookup update
+skill-lookup update --progress
 ```
+
+For interactive batches, `update`, `verify`, `audit` and the import phase of `migrate` show the current skill on a [tqdm](https://tqdm.github.io/) progress bar on stderr. During `update`, `Fetching` marks a Git checkout and `Updating` marks work on an individual skill. `+N` counts other skills sharing that checkout or running in parallel.
+
+The bar stays hidden by default for single skills, pipes, redirection, `--compact` and `--json`. Use `--progress` to show it or `--no-progress` to hide it.
 
 `install` and `update` pin exact Git commit SHAs and SHA-256 content trees in `skills.lock.json`, disable Git hooks/submodules/symlinks during fetch, enforce HTTPS and optional `SKILL_LOOKUP_TRUSTED_SOURCES`, block Trojan Source and Unicode Tag (`U+E0000`–`U+E007F`) smuggling, detect capability escalation (rug pulls) across updates, and require `--allow-scripts` for skills containing executable scripts.
 
 ### Include shared files and directories
 
 ```sh
-skill-lookup install ./collection --path skills/demo \
+skill-lookup install "$SOURCE" --path "$SKILL_PATH" \
   --include shared/guides=references \
   --include templates/report.md=templates/report.md
-skill-lookup update demo
-skill-lookup verify demo
+skill-lookup update "$NAME"
+skill-lookup verify "$NAME"
 ```
 
 Repeat `--include SOURCE=DEST` for resources outside the skill directory. Resolve `SOURCE` from the repository or local source root and `DEST` from the staged skill. Use relative paths with forward slashes. An explicit mapping can replace a regular file, including a placeholder. Existing directories, overlapping destinations, links, parent traversal, Git metadata and overwriting the root `SKILL.md` are rejected.
@@ -103,31 +129,28 @@ Agent skill directories are resolved from configurable profiles (`~/.local/share
 
 See [docs/api.md](docs/api.md) ([한국어](docs/api.ko.md)) for the full Python API reference.
 
-Use `--section` for an exact ATX heading and its subsections. If you do not know the heading, `--search` returns up to three matching passages using SQLite FTS5 with the trigram tokenizer. Changed files refresh on the next lookup. Run `skill-lookup --status clang` to inspect cache use.
+Use `--section` for an exact ATX heading and its subsections. If you do not know the heading, `--search` returns up to three matching passages using SQLite FTS5 with the trigram tokenizer. Changed files refresh on the next lookup. Run `skill-lookup --status "$SKILL"` to inspect cache use.
 
 ## Save and recall code locations
 
-Run these commands from the same repository root. The example tracks the location of a compiler invocation in a Swift Wayland project.
+Run both commands from the same repository root. Set `FILE` to a repository-relative input, `RESULT` to the observation and `EVIDENCE` to how you verified it.
 
 ```sh
-rg -n 'check_output.*ImportedProtocolProbe' Scripts/verify-imported-protocols.py
-skill-lookup remember probe-launch \
-  --file Scripts/verify-imported-protocols.py --skill dynamic-linking \
-  --result 'verify-imported-protocols.py invokes ImportedProtocolProbe in debug and release builds.' \
-  --evidence 'Two check_output calls pass the ImportedProtocolProbe path.'
-skill-lookup recall probe-launch
-skill-lookup recall --search 'ImportedProtocolProbe'
+skill-lookup remember "$KEY" --file "$FILE" --skill "$SKILL" \
+  --result "$RESULT" --evidence "$EVIDENCE"
+skill-lookup recall "$KEY"
+skill-lookup recall --search "$QUERY"
 ```
 
 Exact recall returns the key, result and evidence. Search returns up to three current keys. Repeat `--file` and `--skill` for additional inputs. Include matching `--context` values on both commands for conditions such as a tool version. If a declared input changes or disappears, recall produces no output and exits with status 1. Changes outside those inputs are not tracked.
 
 ## Use on-demand discovery in Codex
 
-If you see `Exceeded skills context budget`, confirm that `skill-lookup --version` reports 0.2.3 or later and try the search examples first. Add the following guidance to `~/.codex/AGENTS.md`.
+If you see `Exceeded skills context budget`, confirm that `skill-lookup --version` reports 0.3.0 or later and try the search examples first. Add the following guidance to `~/.codex/AGENTS.md`.
 
 ```markdown
 Use `skill-lookup --compact --find "keywords"` for unfamiliar skills. Read selected paths from the first column.
-Bundle related skills in one lookup, for example `skill-lookup ko-writing clang dynamic-linking`.
+Read related documents together with `skill-lookup PATH1 PATH2`.
 Use `--section` for a known heading or `--compact --search` to locate it.
 Use recall for navigation. Reproduce failures through the original entry point and repeat the test after the fix.
 ```
@@ -143,17 +166,18 @@ New sessions start without the full skill list. Pass project or plugin directori
 
 ## Async Python API
 
-The CLI runs all operations asynchronously by default. In Python, install the package in your application's environment. Use one client per event loop. `find_many` scans the catalog once for all queries. `read` deduplicates paths and returns results in input order, with up to four concurrent workers by default.
+The CLI runs lookups asynchronously. In Python, install the package in your application's environment. Use one client per event loop. `find_many` scans the catalog once for all queries. `read` deduplicates paths and returns results in input order, with up to four concurrent workers by default.
 
 ```python
 import asyncio
+import sys
 
 from skill_lookup.api import AsyncSkillLookup
 
 
 async def main() -> None:
     lookup = AsyncSkillLookup(max_concurrency=4)
-    reports = await lookup.find_many(["clang", "dynamic linking"], limit=1)
+    reports = await lookup.find_many(sys.argv[1:], limit=1)
     paths = [skill.location for report in reports for skill in report.skills]
     if paths:
         for document in await lookup.read(*paths):
@@ -167,7 +191,7 @@ The client also exposes `find`, `search`, `remember`, `recall` and `search_memor
 
 ## Development
 
-The [Typer](https://typer.tiangolo.com/) commands in `cli.py` call the async client in `api.py`. The `domain/` package contains ranking, Markdown and dependency rules. The `application/` package defines the use cases and storage interfaces. The `infrastructure/` package implements those interfaces with files and SQLite. Output formatting lives in `presentation.py`.
+`cli.py` dispatches requests to [Typer](https://typer.tiangolo.com/) commands in `commands/`. The async client in `api.py` handles lookups. `application/manager.py` exposes `SkillManager`, with installation and batch processing in `application/management/`. The `domain/` package contains ranking, Markdown and dependency rules. The `infrastructure/` package handles files, configuration and SQLite. Output formatting lives in `presentation/`. CLI tests live in `tests/cli/`.
 
 Start with a failing test for the behavior you want to change. Test rules in isolation and verify the command with the installed CLI. Run [Ruff](https://docs.astral.sh/ruff/) for linting and formatting and [ty](https://docs.astral.sh/ty/) for type checking.
 

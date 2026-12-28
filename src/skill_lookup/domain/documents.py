@@ -4,6 +4,25 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+lazy from unicodedata import iter_graphemes
+
+
+def grapheme_slice(text: str, start: int, end: int) -> str:
+    """Keep only complete grapheme clusters within a code point budget."""
+    if start == 0 and end >= len(text):
+        return text
+    if text.isascii() and "\r" not in text:
+        return text[start:end]
+    # Begin at the preceding space so a cut inside a cluster cannot create a new boundary.
+    left = max(0, text.rfind(" ", 0, start))
+    for cluster in iter_graphemes(text, left):
+        right = left + len(str(cluster))
+        if left < start < right:
+            start = right
+        if right > end:
+            return text[start:left]
+        left = right
+    return text[start:end]
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,16 +82,11 @@ class Markdown:
         max_chars = max_tokens * 4
         if len(text) <= max_chars:
             return text
-        lines = text.splitlines(keepends=True)
-        out: list[str] = []
-        total = 0
-        for line in lines:
-            if total + len(line) > max_chars and out:
-                break
-            out.append(line)
-            total += len(line)
+        # The last line includes the first character beyond the budget.
+        lines = text[: max_chars + 1].splitlines(keepends=True)
+        body = "".join(lines[:-1]) if len(lines) > 1 else grapheme_slice(text, 0, max_chars)
         return (
-            "".join(out).rstrip("\n")
+            body.rstrip("\r\n")
             + f"\n\n[truncated at ~{max_tokens} tokens; use --toc and --section]\n"
         )
 
