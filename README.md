@@ -60,22 +60,6 @@ skill-lookup --compact --search 'RUNPATH' dynamic-linking
 
 Combine names and Markdown paths in reading order. Each file appears once. Relative names resolve under `$CODEX_HOME/skills`, `SKILL_LOOKUP_DIRS`, `~/.agents/skills`, and `$XDG_DATA_HOME/skill-lookup/skills` in that order. Use `--toc` to inspect headings with approximate token counts before reading specific sections, repeat `--section` to read multiple sections in one call, or set `--max-tokens` to cap output size.
 
-### Korean writing
-
-With the CLI from this checkout, install [ko-writing-core](https://github.com/TomoriLab/skills/tree/main/skills/ko-writing-core) to shorten routine lookups. The published 0.2.3 CLI uses the original bundle. Check the headings with `skill-lookup --toc ko-writing` after installation.
-
-```sh
-skill-lookup install https://github.com/TomoriLab/skills.git --path skills/ko-writing-core --pin
-skill-lookup verify ko-writing-core
-skill-lookup ko-writing
-skill-lookup --section "Citation integrity" effective-writing/references/base-writing.md
-skill-lookup ko-writing-full
-```
-
-With the core installed, `ko-writing` reads just that skill. Request a section for a specific question or follow the core's guidance for documents and style edits. Without the core, `ko-writing` keeps its original behavior.
-
-`ko-writing-full` reads the original bundle regardless of the core. It requires `effective-writing`, its base guide and `ai-slop-thresher`, and includes [humanize-korean](https://github.com/epoko77-ai/im-not-ai) when installed. Install these separately. Searches and saved results for `ko-writing` still cover all installed bundle members. Adding, editing or removing one invalidates dependent results.
-
 ## Manage skills with supply-chain checks
 
 ```sh
